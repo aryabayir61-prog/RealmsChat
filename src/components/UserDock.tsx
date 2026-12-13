@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Check, Copy, HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-react';
 import type { LocaleCode, UserProfile, UserStatus } from '../shared/types';
 import { t } from '../utils/i18n';
+import { soundEngine } from '../utils/soundEngine';
 import { Avatar, StatusDot } from './Avatar';
 
 import { ProfileCard } from './ProfileCard';
@@ -92,10 +93,16 @@ export function UserDock({
               </div>
               <div className="space-y-0.5">
                 {statusLabels.map((item) => (
-                  <button
+                  <motion.button
                     key={item.id}
                     type="button"
+                    whileTap={{ scale: 0.97 }}
                     onClick={() => {
+                      if (item.id === 'online') soundEngine.playStatusOnline();
+                      else if (item.id === 'idle') soundEngine.playStatusIdle();
+                      else if (item.id === 'dnd') soundEngine.playStatusDnd();
+                      else if (item.id === 'offline') soundEngine.playStatusOffline();
+
                       onChangeStatus(item.id);
                       setMenuOpen(false);
                     }}
@@ -105,9 +112,15 @@ export function UserDock({
                         : 'text-[#B5BAC1] hover:bg-[#27272E] hover:text-white'
                     }`}
                   >
-                    <StatusDot status={item.id} className="w-2.5 h-2.5" />
+                    <motion.div
+                      whileHover={{ scale: 1.2 }}
+                      whileTap={{ scale: 0.9 }}
+                      transition={{ type: 'spring', stiffness: 400, damping: 15 }}
+                    >
+                      <StatusDot status={item.id} className="w-2.5 h-2.5" />
+                    </motion.div>
                     <span>{item.label}</span>
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </div>

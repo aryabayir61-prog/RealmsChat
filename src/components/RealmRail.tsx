@@ -91,7 +91,7 @@ export function RealmRail({
             <button
               type="button"
               onClick={() => {
-                soundEngine.playUiTick();
+                soundEngine.playServerDrive();
                 onSelectRealm(realm.id);
               }}
               title={realm.name}

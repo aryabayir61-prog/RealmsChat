@@ -884,22 +884,28 @@ export function ChatView({
                 </p>
                 <div className="space-y-0.5">
                   {onlineMembers.map((m) => (
-                    <button
+                    <motion.div
                       key={m.id}
-                      type="button"
-                      onClick={() => setSelectedProfile(m)}
-                      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <Avatar user={m} size="sm" borderColor="#161619" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-medium text-[#DBDEE1] truncate">
-                          {m.displayName}
-                        </p>
-                        {m.bio && (
-                          <p className="text-[11px] text-[#80848E] truncate">{m.bio}</p>
-                        )}
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfile(m)}
+                        className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                      >
+                        <Avatar user={m} size="sm" borderColor="#161619" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-medium text-[#DBDEE1] truncate">
+                            {m.displayName}
+                          </p>
+                          {m.bio && (
+                            <p className="text-[11px] text-[#80848E] truncate">{m.bio}</p>
+                          )}
+                        </div>
+                      </button>
+                    </motion.div>
                   ))}
                 </div>
               </div>

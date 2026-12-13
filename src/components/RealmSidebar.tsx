@@ -45,6 +45,22 @@ export function RealmSidebar({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isOwner = realm.ownerId === user.id;
+  const prevMemberIdsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const currentIds = realm.members.map((m) => m.userId);
+    const prevIds = prevMemberIdsRef.current;
+    if (prevIds.length > 0) {
+      const joined = currentIds.some((id) => !prevIds.includes(id) && id !== user.id);
+      const left = prevIds.some((id) => !currentIds.includes(id) && id !== user.id);
+      if (joined) {
+        soundEngine.playVoiceJoin();
+      } else if (left) {
+        soundEngine.playVoiceLeave();
+      }
+    }
+    prevMemberIdsRef.current = currentIds;
+  }, [realm.members, user.id]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
