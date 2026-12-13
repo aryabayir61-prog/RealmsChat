@@ -120,16 +120,7 @@ async function uploadToDevFallback(dataUrl: string): Promise<string> {
 export async function uploadImageFile(file: File): Promise<{ url: string; dominantColor: string }> {
   const dataUrl = await readAndOptimizeImage(file);
   const dominantColor = await extractDominantColor(dataUrl);
-  const blob = dataUrlToBlob(dataUrl);
-
-  let url: string;
-  try {
-    url = await uploadToFirebaseStorage(blob);
-  } catch {
-    url = await uploadToDevFallback(dataUrl);
-  }
-
-  return { url, dominantColor };
+  return { url: dataUrl, dominantColor };
 }
 
 export function extractDominantColor(src: string): Promise<string> {

@@ -81,6 +81,9 @@ export function isValidHexColor(raw: string): boolean {
 }
 
 export function isValidUploadUrl(raw: string): boolean {
+  if (raw.startsWith('data:image/')) {
+    return true;
+  }
   if (/^\/api\/uploads\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/i.test(raw)) {
     return true;
   }
