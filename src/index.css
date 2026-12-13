@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', 'gg sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: #121214;
+    color: #F2F3F5;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Discord Authentic Dark Surfaces */
+.dc-bg-base {
+  background-color: #121214;
+}
+
+.dc-bg-chat {
+  background-color: #1A1A1E;
+}
+
+.dc-bg-elevated {
+  background-color: #202024;
+}
+
+.dc-bg-dock {
+  background-color: #1A1A1E;
+  border: 1px solid #26262B;
+}
+
+.dc-bg-composer {
+  background-color: #222226;
+  border: 1px solid #2D2D33;
+}
+
+.dc-bg-composer:focus-within {
+  border-color: #3E3E47;
+}
+
+/* Discord Landing Hero Gradient */
+.dc-hero-bg {
+  background:
+    radial-gradient(60% 65% at 72% 45%, rgba(88, 101, 242, 0.35) 0%, rgba(28, 35, 130, 0.15) 55%, transparent 80%),
+    radial-gradient(45% 45% at 15% 15%, rgba(36, 48, 176, 0.42) 0%, transparent 70%),
+    linear-gradient(180deg, #131868 0%, #0D1048 52%, #0A0C38 100%);
+}
+
+/* Subtle Thin Scrollbar matching Discord */
+.dc-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.dc-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dc-scroll::-webkit-scrollbar-thumb {
+  background: #2C2C33;
+  border-radius: 9999px;
+}
+
+.dc-scroll::-webkit-scrollbar-thumb:hover {
+  background: #3B3B45;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

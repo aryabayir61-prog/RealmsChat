@@ -1,0 +1,1011 @@
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Check,
+  ChevronRight,
+  CornerUpLeft,
+  Edit3,
+  Hash,
+  ImagePlus,
+  Loader2,
+  MessageCircle,
+  Palette,
+  Pin,
+  Search,
+  Send,
+  ShieldCheck,
+  Smile,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type { ChatMessage, DMThread, LocaleCode, Realm, RealmChannel, UserProfile } from '../shared/types';
+import { formatMessageTimestamp, shouldGroupMessage } from '../shared/validation';
+import { api } from '../utils/api';
+import { t } from '../utils/i18n';
+import { soundEngine } from '../utils/soundEngine';
+import { uploadImageFile } from '../utils/upload';
+import { Avatar } from './Avatar';
+import { ProfileCard } from './ProfileCard';
+import { TransparentLogo } from './TransparentLogo';
+
+interface ChatViewProps {
+  currentUser: UserProfile;
+  locale: LocaleCode;
+  scopeType: 'channel' | 'dm';
+  scopeId: string;
+  realm?: Realm;
+  channel?: RealmChannel;
+  dm?: DMThread;
+  members: UserProfile[];
+  messages: ChatMessage[];
+  typingUsers: { userId: string; displayName: string }[];
+  showMembersPanel: boolean;
+  onToggleMembersPanel: () => void;
+  onEmitTyping: () => void;
+  onStartDmWithUser: (userId: string) => Promise<void>;
+  onSendFriendRequestByHandle: (handle: string) => Promise<void>;
+  onOpenServerSettings?: () => void;
+  onOpenUserSettings?: () => void;
+}
+
+const QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '👀', '🎉'];
+
+export function ChatView({
+  currentUser,
+  locale,
+  scopeType,
+  scopeId,
+  realm,
+  channel,
+  dm,
+  members,
+  messages,
+  typingUsers,
+  showMembersPanel,
+  onToggleMembersPanel,
+  onEmitTyping,
+  onStartDmWithUser,
+  onSendFriendRequestByHandle,
+  onOpenServerSettings,
+  onOpenUserSettings,
+}: ChatViewProps) {
+  const [composer, setComposer] = useState('');
+  const [pendingAttachmentUrl, setPendingAttachmentUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [showPins, setShowPins] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [selectedProfile, setSelectedProfile] = useState<UserProfile | null>(null);
+  const [copiedInviteCard, setCopiedInviteCard] = useState(false);
+
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const lastTypingEmitRef = useRef(0);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, scopeId]);
+
+  useEffect(() => {
+    setReplyTo(null);
+    setEditingMsg(null);
+    setShowPins(false);
+    setSearchQuery('');
+    setPendingAttachmentUrl(null);
+    setUploadError(null);
+  }, [scopeType, scopeId]);
+
+  const title = useMemo(() => {
+    if (scopeType === 'channel') return channel?.name ?? 'general';
+    if (dm?.isGroup) {
+      if (dm.name) return dm.name;
+      const others = dm.participants.filter((p) => p.id !== currentUser.id);
+      return others.map((o) => o.displayName).join(', ') || t(locale, 'groupChat');
+    }
+    const peer = dm?.participants.find((p) => p.id !== currentUser.id) ?? currentUser;
+    return peer.displayName;
+  }, [scopeType, channel, dm, currentUser, locale]);
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) =>
+        m.content.toLowerCase().includes(q) ||
+        m.author.displayName.toLowerCase().includes(q)
+    );
+  }, [messages, searchQuery]);
+
+  const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
+  const onlineMembers = useMemo(
+    () => members.filter((m) => m.effectiveStatus !== 'offline'),
+    [members]
+  );
+  const offlineMembers = useMemo(
+    () => members.filter((m) => m.effectiveStatus === 'offline'),
+    [members]
+  );
+
+  const hasUserMessages = useMemo(() => messages.some((m) => !m.isSystem), [messages]);
+
+  const handlePhotoUpload = async (file: File) => {
+    setUploadError(null);
+    setUploadingPhoto(true);
+    try {
+      const { url } = await uploadImageFile(file);
+      setPendingAttachmentUrl(url);
+      composerInputRef.current?.focus();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void handlePhotoUpload(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      void handlePhotoUpload(file);
+    }
+  };
+
+  const handleSend = async (e: FormEvent) => {
+    e.preventDefault();
+    const content = composer.trim();
+    const attachmentUrl = pendingAttachmentUrl;
+    if (!content && !attachmentUrl) return;
+    setComposer('');
+    setPendingAttachmentUrl(null);
+    setUploadError(null);
+    const replySnapshot = replyTo
+      ? {
+          id: replyTo.id,
+          authorName: replyTo.author.displayName,
+          content: replyTo.content.slice(0, 140) || '📷 Photo',
+        }
+      : null;
+    const replyId = replyTo?.id ?? null;
+    setReplyTo(null);
+    soundEngine.playMessageSend();
+    await api.sendMessage({
+      scopeType,
+      scopeId,
+      realmId: realm?.id,
+      content,
+      attachmentUrl,
+      replyToId: replyId,
+      replyPreview: replySnapshot,
+    });
+  };
+
+  const handleSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingMsg || !editDraft.trim()) return;
+    await api.editMessage(editingMsg.id, editDraft.trim());
+    setEditingMsg(null);
+    setEditDraft('');
+  };
+
+  const handleComposerChange = (val: string) => {
+    setComposer(val);
+    const now = Date.now();
+    if (val.trim().length > 0 && now - lastTypingEmitRef.current > 2000) {
+      lastTypingEmitRef.current = now;
+      onEmitTyping();
+    }
+  };
+
+  const placeholderText =
+    scopeType === 'channel'
+      ? t(locale, 'typeMessageChannel', { name: channel?.name ?? 'general' })
+      : dm?.isGroup
+      ? t(locale, 'typeMessageGroup', { name: title })
+      : t(locale, 'typeMessageDm', { name: title });
+
+  const isGeneralChannel = scopeType === 'channel' && channel?.name === 'general' && realm;
+
+  return (
+    <div
+      className="flex-1 flex flex-col h-full min-w-0 dc-bg-chat relative"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
+    >
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#5865F2] bg-[#5865F2]/15 backdrop-blur-sm flex items-center justify-center">
+          <p className="text-sm font-bold text-white">{t(locale, 'sendPhoto')}</p>
+        </div>
+      )}
+      {/* Top Channel / DM Header */}
+      <header className="h-12 px-4 border-b border-[#242429] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {scopeType === 'channel' ? (
+            <Hash className="w-5 h-5 text-[#80848E] shrink-0" />
+          ) : (
+            <span className="text-[#80848E] font-bold text-lg shrink-0">@</span>
+          )}
+          <h2 className="text-[15px] font-semibold text-[#F2F3F5] truncate">{title}</h2>
+          {channel?.topic && (
+            <>
+              <span className="hidden sm:inline-block w-[1px] h-4 bg-[#2E2E36] mx-1" />
+              <span className="hidden sm:inline-block text-xs text-[#949BA4] truncate max-w-xs">
+                {channel.topic}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPins((p) => !p)}
+            title={t(locale, 'pins')}
+            aria-label={t(locale, 'pins')}
+            className={`relative w-8 h-8 rounded-md flex items-center justify-center transition ${
+              showPins
+                ? 'bg-[#2B2B33] text-white'
+                : 'text-[#B5BAC1] hover:text-white hover:bg-[#24242A]'
+            }`}
+          >
+            <Pin className="w-4 h-4" />
+            {pinnedMessages.length > 0 && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#F23F43]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMembersPanel}
+            title={t(locale, 'members')}
+            aria-label={t(locale, 'members')}
+            className={`hidden md:flex w-8 h-8 rounded-md items-center justify-center transition ${
+              showMembersPanel
+                ? 'bg-[#2B2B33] text-white'
+                : 'text-[#B5BAC1] hover:text-white hover:bg-[#24242A]'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+          </button>
+
+          <div className="relative hidden sm:block">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t(locale, 'searchMessages')}
+              className="w-36 focus:w-52 transition-all rounded-md bg-[#121214] border border-[#242429] focus:border-[#5865F2] pl-2.5 pr-7 py-1 text-xs text-[#F2F3F5] placeholder-[#72767D] outline-none"
+            />
+            <Search className="w-3.5 h-3.5 text-[#80848E] absolute right-2 top-1/2 -translate-y-1/2" />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Chat + Member List Split */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Pinned Popover */}
+        <AnimatePresence>
+          {showPins && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="absolute top-3 right-4 z-30 w-80 max-h-96 overflow-y-auto dc-scroll rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-3"
+            >
+              <div className="flex items-center justify-between mb-2 pb-2 border-b border-[#26262C]">
+                <span className="text-xs font-bold uppercase tracking-wide text-[#F2F3F5]">
+                  {t(locale, 'pins')} ({pinnedMessages.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPins(false)}
+                  className="text-[#949BA4] hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {pinnedMessages.length === 0 ? (
+                <p className="text-xs text-[#80848E] py-4 text-center">No pinned messages yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {pinnedMessages.map((pm) => (
+                    <div
+                      key={pm.id}
+                      className="rounded-lg bg-[#202026] border border-[#2A2A32] p-2.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-semibold text-white">{pm.author.displayName}</span>
+                        <button
+                          type="button"
+                          onClick={() => api.togglePinMessage(pm.id, false)}
+                          className="text-[#949BA4] hover:text-white"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <p className="text-[#DBDEE1] break-words">{pm.content}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Scrollable Messages Pane */}
+        <div className="flex-1 flex flex-col min-w-0 h-full">
+          <div className="flex-1 overflow-y-auto dc-scroll px-4 pt-6 pb-2">
+            {/* Discord Server Onboarding Cards in #general */}
+            {isGeneralChannel && (
+              <div className="max-w-[560px] mx-auto mb-8 text-center">
+                <h1 className="text-2xl sm:text-[28px] font-extrabold text-[#F2F3F5] leading-tight">
+                  {t(locale, 'welcomeServerTitle')}
+                  <br />
+                  {realm.name}
+                </h1>
+                <p className="text-xs sm:text-[13px] text-[#949BA4] mt-2 max-w-md mx-auto leading-relaxed">
+                  {t(locale, 'welcomeServerSub')}
+                </p>
+
+                <div className="mt-5 space-y-2 text-left">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(realm.inviteCode).catch(() => {});
+                      setCopiedInviteCard(true);
+                      setTimeout(() => setCopiedInviteCard(false), 1800);
+                    }}
+                    className="w-full rounded-lg bg-[#202025] hover:bg-[#27272D] border border-[#2B2B32] px-4 py-3 flex items-center justify-between transition"
+                  >
+                    <span className="flex items-center gap-3 text-[13px] font-semibold text-[#F2F3F5]">
+                      <span className="w-7 h-7 rounded-md bg-[#5865F2]/20 text-[#949CF7] flex items-center justify-center">
+                        <UserPlus className="w-4 h-4" />
+                      </span>
+                      {copiedInviteCard
+                        ? `${t(locale, 'copied')} (${realm.inviteCode})`
+                        : t(locale, 'stepInviteFriends')}
+                    </span>
+                    {copiedInviteCard ? (
+                      <Check className="w-4 h-4 text-[#23A55A]" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-[#949BA4]" />
+                    )}
+                  </button>
+
+                  {realm.ownerId === currentUser.id && onOpenServerSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenServerSettings}
+                      className="w-full rounded-lg bg-[#202025] hover:bg-[#27272D] border border-[#2B2B32] px-4 py-3 flex items-center justify-between transition"
+                    >
+                      <span className="flex items-center gap-3 text-[13px] font-semibold text-[#F2F3F5]">
+                        <span className="w-7 h-7 rounded-md bg-[#F0B232]/20 text-[#F0B232] flex items-center justify-center">
+                          <Palette className="w-4 h-4" />
+                        </span>
+                        {t(locale, 'stepPersonalizeServer')}
+                      </span>
+                      <span className="w-5 h-5 rounded-full bg-[#23A55A] text-white flex items-center justify-center">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => composerInputRef.current?.focus()}
+                    className="w-full rounded-lg bg-[#202025] hover:bg-[#27272D] border border-[#2B2B32] px-4 py-3 flex items-center justify-between transition"
+                  >
+                    <span className="flex items-center gap-3 text-[13px] font-semibold text-[#F2F3F5]">
+                      <span className="w-7 h-7 rounded-md bg-[#EB459E]/20 text-[#EB459E] flex items-center justify-center">
+                        <Send className="w-3.5 h-3.5" />
+                      </span>
+                      {t(locale, 'stepFirstMessage')}
+                    </span>
+                    {hasUserMessages ? (
+                      <span className="w-5 h-5 rounded-full bg-[#23A55A] text-white flex items-center justify-center">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-[#949BA4]" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Channel / DM Start Banner when no onboarding or no messages */}
+            {!isGeneralChannel && (
+              <div className="mb-6 pb-4 border-b border-[#242429]">
+                <div className="w-14 h-14 rounded-full bg-[#2B2D31] flex items-center justify-center text-white mb-3">
+                  {scopeType === 'channel' ? (
+                    <Hash className="w-8 h-8 text-[#DBDEE1]" />
+                  ) : (
+                    <MessageCircle className="w-7 h-7 text-[#DBDEE1]" />
+                  )}
+                </div>
+                <h3 className="text-2xl font-bold text-[#F2F3F5]">
+                  {scopeType === 'channel'
+                    ? t(locale, 'noMessagesYet', { name: channel?.name ?? 'general' })
+                    : title}
+                </h3>
+                <p className="text-xs text-[#949BA4] mt-1">
+                  {scopeType === 'channel'
+                    ? t(locale, 'noMessagesDesc', { name: channel?.name ?? 'general' })
+                    : t(locale, 'dmStartDesc', { name: title })}
+                </p>
+              </div>
+            )}
+
+            {/* Messages Feed */}
+            <div className="space-y-0.5">
+              {filteredMessages.map((msg, idx) => {
+                const prev = filteredMessages[idx - 1];
+                const grouped = shouldGroupMessage(prev, msg);
+                const isMine = msg.authorId === currentUser.id;
+                const isEditing = editingMsg?.id === msg.id;
+
+                if (msg.isSystem) {
+                  return (
+                    <motion.div
+                      key={msg.id}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="mt-4 mb-2 rounded-xl bg-[#202026] border border-[#5865F2]/35 px-4 py-3 flex items-start gap-3"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-[#5865F2] flex items-center justify-center p-1.5 shrink-0">
+                        <TransparentLogo
+                          src="/assets/aistudio/image_035d7bce.png"
+                          alt="Realms"
+                          className="w-full h-full object-contain brightness-200"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-white">Realms</span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5865F2] text-white text-[10px] font-bold uppercase tracking-wide">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            SİSTEM
+                          </span>
+                          <span className="text-[11px] text-[#80848E]">
+                            {formatMessageTimestamp(msg.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[14px] text-[#E0E3FF] leading-relaxed">
+                          {msg.content}
+                        </p>
+                      </div>
+                    </motion.div>
+                  );
+                }
+
+                return (
+                  <motion.div
+                    key={msg.id}
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className={`group relative rounded-md px-2 py-0.5 hover:bg-[#222227]/75 transition ${
+                      grouped ? 'mt-0' : 'mt-3.5 pt-1'
+                    }`}
+                  >
+                    {/* Hover Action Toolbar */}
+                    {!isEditing && (
+                      <div className="hidden group-hover:flex items-center gap-0.5 absolute -top-3.5 right-3 z-10 rounded-lg bg-[#18181C] border border-[#2B2B33] shadow-lg px-1 py-0.5">
+                        {QUICK_EMOJIS.slice(0, 4).map((emo) => (
+                          <button
+                            key={emo}
+                            type="button"
+                            onClick={() => api.toggleReaction(msg.id, emo)}
+                            className="w-7 h-7 rounded hover:bg-[#2A2A32] text-sm flex items-center justify-center transition"
+                          >
+                            {emo}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyTo(msg);
+                            composerInputRef.current?.focus();
+                          }}
+                          title="Reply"
+                          className="w-7 h-7 rounded hover:bg-[#2A2A32] text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
+                        >
+                          <CornerUpLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => api.togglePinMessage(msg.id, !msg.pinned)}
+                          title="Pin"
+                          className={`w-7 h-7 rounded hover:bg-[#2A2A32] flex items-center justify-center transition ${
+                            msg.pinned ? 'text-[#5865F2]' : 'text-[#B5BAC1] hover:text-white'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        {isMine && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMsg(msg);
+                                setEditDraft(msg.content);
+                              }}
+                              title="Edit"
+                              className="w-7 h-7 rounded hover:bg-[#2A2A32] text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => api.deleteMessage(msg.id)}
+                              title="Delete"
+                              className="w-7 h-7 rounded hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Reply Preview */}
+                    {msg.replyPreview && (
+                      <div className="flex items-center gap-1.5 ml-5 mb-1 text-xs text-[#949BA4]">
+                        <span className="w-6 h-3 border-l-2 border-t-2 border-[#4E5058] rounded-tl-md inline-block translate-y-1" />
+                        <span className="font-semibold text-[#DBDEE1]">
+                          @{msg.replyPreview.authorName}
+                        </span>
+                        <span className="truncate max-w-md">{msg.replyPreview.content}</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-start gap-3.5">
+                      {grouped ? (
+                        <span className="w-10 shrink-0 text-[10px] text-[#72767D] opacity-0 group-hover:opacity-100 text-right pr-1 pt-1 select-none font-mono">
+                          {new Date(msg.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProfile(msg.author)}
+                          className="shrink-0 mt-0.5"
+                        >
+                          <Avatar user={msg.author} size="md" showStatus={false} />
+                        </button>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        {!grouped && (
+                          <div className="flex items-baseline gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedProfile(msg.author)}
+                              className="text-[14px] font-semibold text-[#F2F3F5] hover:underline"
+                            >
+                              {msg.author.displayName}
+                            </button>
+                            <span className="text-[11px] text-[#80848E]">
+                              {formatMessageTimestamp(msg.createdAt)}
+                            </span>
+                          </div>
+                        )}
+
+                        {isEditing ? (
+                          <form onSubmit={handleSaveEdit} className="mt-1 space-y-1.5">
+                            <input
+                              type="text"
+                              value={editDraft}
+                              onChange={(e) => setEditDraft(e.target.value)}
+                              autoFocus
+                              className="w-full rounded-lg bg-[#141417] border border-[#5865F2] px-3 py-1.5 text-sm text-white outline-none"
+                            />
+                            <div className="flex items-center gap-2 text-[11px]">
+                              <button
+                                type="submit"
+                                className="text-[#5865F2] font-semibold hover:underline"
+                              >
+                                {t(locale, 'saveChanges')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingMsg(null)}
+                                className="text-[#949BA4] hover:underline"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            {msg.content && (
+                              <p className="text-[14px] text-[#DBDEE1] leading-[1.42] break-words whitespace-pre-wrap">
+                                {msg.content}
+                                {msg.editedAt && (
+                                  <span className="ml-1.5 text-[10px] text-[#80848E]">
+                                    {t(locale, 'edited')}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            {msg.attachmentUrl && (
+                              <div className={msg.content ? 'mt-2' : 'mt-0.5'}>
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxUrl(msg.attachmentUrl)}
+                                  className="block rounded-xl overflow-hidden border border-[#2B2B33] hover:border-[#5865F2] transition max-w-[380px] bg-[#141418]"
+                                >
+                                  <img
+                                    src={msg.attachmentUrl}
+                                    alt={msg.content || 'Uploaded photo'}
+                                    className="max-h-[300px] w-auto object-contain block"
+                                  />
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+
+                        {msg.reactions.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mt-1.5">
+                            {msg.reactions.map((rx) => {
+                              const reacted = rx.userIds.includes(currentUser.id);
+                              return (
+                                <motion.button
+                                  key={rx.emoji}
+                                  layout
+                                  whileTap={{ scale: 0.92 }}
+                                  type="button"
+                                  onClick={() => api.toggleReaction(msg.id, rx.emoji)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs border transition ${
+                                    reacted
+                                      ? 'bg-[#5865F2]/20 border-[#5865F2] text-[#DEE0FC]'
+                                      : 'bg-[#222227] border-[#2E2E36] text-[#B5BAC1] hover:border-[#4E5058]'
+                                  }`}
+                                >
+                                  <span>{rx.emoji}</span>
+                                  <span className="font-mono text-[11px] font-semibold">
+                                    {rx.userIds.length}
+                                  </span>
+                                </motion.button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+          </div>
+
+          {/* Typing Indicator */}
+          <div className="h-6 px-4 flex items-center gap-2 shrink-0">
+            {typingUsers.length > 0 && (
+              <div className="flex items-center gap-2 text-xs text-[#DBDEE1]">
+                <span className="inline-flex items-center gap-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-bounce [animation-delay:-0.2s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-bounce [animation-delay:-0.1s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-bounce" />
+                </span>
+                <span>
+                  {typingUsers.length === 1
+                    ? t(locale, 'typingOne', { name: typingUsers[0].displayName })
+                    : t(locale, 'typingMany', {
+                        names: typingUsers.map((u) => u.displayName).join(', '),
+                      })}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Message Composer */}
+          <div className="px-4 pb-4 shrink-0 relative">
+            {replyTo && (
+              <div className="mb-1 rounded-t-lg bg-[#202026] border border-b-0 border-[#2D2D33] px-3 py-1.5 flex items-center justify-between text-xs">
+                <span className="text-[#949BA4] truncate">
+                  {t(locale, 'replyingTo')}{' '}
+                  <strong className="text-white">{replyTo.author.displayName}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  className="text-[#949BA4] hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {pendingAttachmentUrl && (
+              <div className="mb-2 rounded-xl bg-[#202026] border border-[#2D2D33] p-2.5 flex items-start gap-3">
+                <div className="relative w-24 h-20 rounded-lg overflow-hidden border border-[#32323A] bg-[#141418] shrink-0">
+                  <img
+                    src={pendingAttachmentUrl}
+                    alt="Attachment preview"
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPendingAttachmentUrl(null)}
+                    aria-label={t(locale, 'removeImage')}
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 hover:bg-[#F23F43] text-white flex items-center justify-center transition"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="text-xs text-[#949BA4] pt-1">
+                  <p className="font-semibold text-[#F2F3F5]">{t(locale, 'sendPhoto')}</p>
+                  <p className="mt-0.5 text-[11px]">
+                    {locale === 'tr'
+                      ? 'İstersen mesaj ekleyip Enter ile gönder.'
+                      : 'Add a caption or press Enter to send.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {uploadError && (
+              <div className="mb-2 rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/30 px-3 py-1.5 text-xs text-[#FA777A]">
+                {uploadError}
+              </div>
+            )}
+
+            <AnimatePresence>
+              {showEmojiPicker && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  className="absolute bottom-full right-4 mb-2 rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-2 flex items-center gap-1 z-20"
+                >
+                  {['👍', '❤️', '😂', '🔥', '🚀', '✨', '🎮', '🎉'].map((emo) => (
+                    <button
+                      key={emo}
+                      type="button"
+                      onClick={() => {
+                        setComposer((c) => `${c}${emo}`);
+                        setShowEmojiPicker(false);
+                        composerInputRef.current?.focus();
+                      }}
+                      className="w-8 h-8 rounded-lg hover:bg-[#27272E] text-base flex items-center justify-center transition"
+                    >
+                      {emo}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void handlePhotoUpload(file);
+              }}
+            />
+
+            <form
+              onSubmit={handleSend}
+              className="dc-bg-composer rounded-lg px-3 py-2 flex items-center gap-2.5"
+            >
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingPhoto}
+                title={t(locale, 'sendPhoto')}
+                aria-label={t(locale, 'sendPhoto')}
+                className="text-[#B5BAC1] hover:text-white disabled:opacity-50 transition shrink-0"
+              >
+                {uploadingPhoto ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-[#5865F2]" />
+                ) : (
+                  <ImagePlus className="w-5 h-5" />
+                )}
+              </button>
+
+              <input
+                ref={composerInputRef}
+                type="text"
+                value={composer}
+                onChange={(e) => handleComposerChange(e.target.value)}
+                onPaste={handlePaste}
+                placeholder={placeholderText}
+                maxLength={2000}
+                className="flex-1 min-w-0 bg-transparent text-[14px] text-[#F2F3F5] placeholder-[#72767D] outline-none"
+              />
+
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker((p) => !p)}
+                aria-label="Emoji"
+                className="text-[#B5BAC1] hover:text-white transition shrink-0"
+              >
+                <Smile className="w-5 h-5" />
+              </button>
+
+              {(composer.trim().length > 0 || Boolean(pendingAttachmentUrl)) && (
+                <button
+                  type="submit"
+                  aria-label="Send message"
+                  className="w-8 h-8 rounded-md bg-[#5865F2] hover:bg-[#4752C4] text-white flex items-center justify-center transition shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              )}
+            </form>
+          </div>
+        </div>
+
+        {/* Right Member List */}
+        {showMembersPanel && (
+          <aside className="hidden md:flex w-[240px] shrink-0 bg-[#161619] border-l border-[#222227] flex-col p-3 overflow-y-auto dc-scroll select-none">
+            {onlineMembers.length > 0 && (
+              <div className="mb-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#949BA4] px-2 mb-1.5">
+                  {t(locale, 'online')} — {onlineMembers.length}
+                </p>
+                <div className="space-y-0.5">
+                  {onlineMembers.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedProfile(m)}
+                      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                    >
+                      <Avatar user={m} size="sm" borderColor="#161619" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-medium text-[#DBDEE1] truncate">
+                          {m.displayName}
+                        </p>
+                        {m.bio && (
+                          <p className="text-[11px] text-[#80848E] truncate">{m.bio}</p>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {offlineMembers.length > 0 && (
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#949BA4] px-2 mb-1.5">
+                  {t(locale, 'statusOffline')} — {offlineMembers.length}
+                </p>
+                <div className="space-y-0.5 opacity-60">
+                  {offlineMembers.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedProfile(m)}
+                      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                    >
+                      <Avatar user={m} size="sm" borderColor="#161619" />
+                      <p className="text-[13px] font-medium text-[#949BA4] truncate">
+                        {m.displayName}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+
+      {/* Quick User Profile Card Modal (with Banner + Dominant-Color Blur) */}
+      <AnimatePresence>
+        {selectedProfile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedProfile(null)}
+            className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ProfileCard
+                user={selectedProfile}
+                locale={locale}
+                isSelf={selectedProfile.id === currentUser.id}
+                onClose={() => setSelectedProfile(null)}
+                onEditProfile={
+                  onOpenUserSettings
+                    ? () => {
+                        setSelectedProfile(null);
+                        onOpenUserSettings();
+                      }
+                    : undefined
+                }
+                onMessage={async () => {
+                  const id = selectedProfile.id;
+                  setSelectedProfile(null);
+                  await onStartDmWithUser(id);
+                }}
+                onAddFriend={async () => {
+                  try {
+                    await onSendFriendRequestByHandle(selectedProfile.username);
+                  } catch {
+                    // Already friends or pending
+                  }
+                  setSelectedProfile(null);
+                }}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Fullscreen Image Lightbox */}
+      <AnimatePresence>
+        {lightboxUrl && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxUrl(null)}
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              aria-label="Close image"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxUrl}
+              alt="Full preview"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-full rounded-xl shadow-2xl object-contain"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

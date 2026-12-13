@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Maps a unique lowercase username to a Firebase UID and 4-digit tag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "tag": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "tag", "createdAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public profile visible to other Realms members without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "tag": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "avatarColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 1024 },
+        "bannerUrl": { "type": "string", "maxLength": 1024 },
+        "bannerColor": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "bio": { "type": "string", "maxLength": 190 },
+        "status": { "type": "string", "enum": ["online", "idle", "dnd", "offline"] },
+        "lastSeenAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "tag",
+        "displayName",
+        "avatarColor",
+        "avatarUrl",
+        "bannerUrl",
+        "bannerColor",
+        "bio",
+        "status",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account data including email and audio preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 320 },
+        "muted": { "type": "boolean" },
+        "deafened": { "type": "boolean" },
+        "soundPack": { "type": "string", "enum": ["obsidian", "aether", "tactile", "silent"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "muted", "deafened", "soundPack", "createdAt", "updatedAt"]
+    },
+    "UserRealmMembership": {
+      "title": "UserRealmMembership",
+      "description": "Per-user index of joined realms for secure query scoping.",
+      "type": "object",
+      "properties": {
+        "realmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["realmId", "role", "joinedAt"]
+    },
+    "FriendRelation": {
+      "title": "FriendRelation",
+      "description": "Friendship or block relationship between two users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "type": "string", "enum": ["pending", "accepted", "blocked"] },
+        "blockedBy": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "participantIds",
+        "requesterId",
+        "recipientId",
+        "state",
+        "blockedBy",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DMThread": {
+      "title": "DMThread",
+      "description": "Direct message or bounded group DM conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isGroup": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 60 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "participantIds": { "type": "array" },
+        "lastMessageAt": { "type": "number" },
+        "lastMessagePreview": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "isGroup",
+        "name",
+        "ownerId",
+        "participantIds",
+        "lastMessageAt",
+        "lastMessagePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Realm": {
+      "title": "Realm",
+      "description": "Community server (Realm) metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "iconColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "iconUrl": { "type": "string", "maxLength": 1024 },
+        "bannerUrl": { "type": "string", "maxLength": 1024 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9]{4,16}$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "iconColor",
+        "iconUrl",
+        "bannerUrl",
+        "inviteCode",
+        "ownerId",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RealmMember": {
+      "title": "RealmMember",
+      "description": "Membership record inside a Realm.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "joinedAt"]
+    },
+    "RealmChannel": {
+      "title": "RealmChannel",
+      "description": "Text channel inside a Realm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "realmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "topic": { "type": "string", "maxLength": 180 },
+        "type": { "type": "string", "enum": ["text"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "position": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "realmId", "name", "topic", "type", "category", "position", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message in a Realm channel or DM thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "authorAvatarColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 1024 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "attachmentUrl": { "type": "string", "maxLength": 1024 },
+        "isSystem": { "type": "boolean" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyPreview": { "type": "object" },
+        "pinned": { "type": "boolean" },
+        "reactions": { "type": "object" },
+        "editedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "authorUsername",
+        "authorAvatarColor",
+        "authorAvatarUrl",
+        "content",
+        "attachmentUrl",
+        "isSystem",
+        "replyToId",
+        "replyPreview",
+        "pinned",
+        "reactions",
+        "editedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TypingIndicator": {
+      "title": "TypingIndicator",
+      "description": "Ephemeral typing presence in a channel or DM.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "expiresAt": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "expiresAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique lowercase username reservation lookup."
+    },
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public display profile with zero PII."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account data and settings."
+    },
+    "/users_private/{userId}/realms/{realmId}": {
+      "schema": { "$ref": "#/entities/UserRealmMembership" },
+      "description": "Per-user joined realms index."
+    },
+    "/friends/{relationId}": {
+      "schema": { "$ref": "#/entities/FriendRelation" },
+      "description": "Friendships and blocks between two users."
+    },
+    "/dms/{dmId}": {
+      "schema": { "$ref": "#/entities/DMThread" },
+      "description": "Direct message and bounded group DM metadata."
+    },
+    "/dms/{dmId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingIndicator" },
+      "description": "Live typing indicator inside a DM."
+    },
+    "/dms/{dmId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a DM thread."
+    },
+    "/realms/{realmId}": {
+      "schema": { "$ref": "#/entities/Realm" },
+      "description": "Community server (Realm) metadata."
+    },
+    "/realms/{realmId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/RealmMember" },
+      "description": "Members belonging to a Realm."
+    },
+    "/realms/{realmId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/RealmChannel" },
+      "description": "Channels belonging to a Realm."
+    },
+    "/realms/{realmId}/channels/{channelId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingIndicator" },
+      "description": "Live typing indicator inside a Realm channel."
+    },
+    "/realms/{realmId}/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a Realm channel."
+    }
+  }
+}

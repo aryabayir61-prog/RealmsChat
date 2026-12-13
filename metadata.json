@@ -1,0 +1,6 @@
+{
+  "name": "Realms",
+  "description": "Liquid and frosted glass real-time messaging platform for communities, direct messages, and groups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
