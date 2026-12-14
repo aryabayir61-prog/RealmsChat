@@ -685,6 +685,7 @@ export function DiscoverRealmsModal({
   const [realms, setRealms] = useState<Realm[]>([]);
   const [loading, setLoading] = useState(true);
   const [joiningId, setJoiningId] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -730,6 +731,11 @@ export function DiscoverRealmsModal({
         </div>
 
         <div className="flex-1 overflow-y-auto dc-scroll p-5">
+          {joinError && (
+            <div className="mb-4 rounded-xl bg-[#F23F43]/15 border border-[#F23F43]/40 px-4 py-2.5 text-xs text-[#FA8A8C] font-medium">
+              {joinError}
+            </div>
+          )}
           {loading ? (
             <p className="text-sm text-[#949BA4] text-center py-10">Loading...</p>
           ) : realms.length === 0 ? (
@@ -780,11 +786,14 @@ export function DiscoverRealmsModal({
                       type="button"
                       disabled={joiningId === realm.id}
                       onClick={async () => {
+                        setJoinError(null);
                         setJoiningId(realm.id);
                         try {
                           const res = isJoined ? { realm } : await api.joinRealm(realm.inviteCode);
                           soundEngine.playMessageSend();
                           await onJoinedOrOpen(res.realm);
+                        } catch (err) {
+                          setJoinError(err instanceof Error ? err.message : 'Katılım başarısız.');
                         } finally {
                           setJoiningId(null);
                         }

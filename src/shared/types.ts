@@ -58,6 +58,7 @@ export interface Realm {
   bannerUrl: string | null;
   inviteCode: string;
   ownerId: string;
+  isPublic?: boolean;
   createdAt: number;
   channels: RealmChannel[];
   members: RealmMember[];

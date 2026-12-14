@@ -262,14 +262,12 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid));
     }
 
-    function isRealmOwner(realmId) {
-      return isRealmMember(realmId) &&
-        get(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid)).data.role == 'owner';
+    function realmMemberRole(realmId) {
+      return get(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid)).data.role;
     }
 
-    function isRealmAdminOrOwner(realmId) {
-      return isRealmMember(realmId) &&
-        get(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    function isRealmOwner(realmId) {
+      return isRealmMember(realmId) && realmMemberRole(realmId) == 'owner';
     }
 
     // --- Healthcheck probe ---
@@ -473,7 +471,7 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid));
       allow update: if isVerified() &&
         isValidId(realmId) &&
-        isRealmAdminOrOwner(realmId) &&
+        isRealmOwner(realmId) &&
         isValidRealm(incoming(), realmId) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
@@ -500,14 +498,7 @@ service cloud.firestore {
              exists(/databases/$(database)/documents/realms/$(realmId)) &&
              existsAfter(/databases/$(database)/documents/users_private/$(userId)/realms/$(realmId)))
           );
-        allow update: if isVerified() &&
-          isValidId(realmId) &&
-          isValidId(userId) &&
-          isRealmOwner(realmId) &&
-          isValidRealmMember(incoming(), userId) &&
-          incoming().userId == existing().userId &&
-          incoming().joinedAt == existing().joinedAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+        allow update: if false;
         allow delete: if isVerified() &&
           isValidId(realmId) &&
           isValidId(userId) &&
@@ -522,18 +513,18 @@ service cloud.firestore {
           isValidId(channelId) &&
           isValidChannel(incoming(), realmId, channelId) &&
           incoming().createdAt == request.time &&
-          (isRealmAdminOrOwner(realmId) ||
+          (isRealmOwner(realmId) ||
            getAfter(/databases/$(database)/documents/realms/$(realmId)).data.ownerId == request.auth.uid);
         allow update: if isVerified() &&
           isValidId(realmId) &&
           isValidId(channelId) &&
-          isRealmAdminOrOwner(realmId) &&
+          isRealmOwner(realmId) &&
           isValidChannel(incoming(), realmId, channelId) &&
           incoming().id == existing().id &&
           incoming().realmId == existing().realmId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'topic', 'category', 'position']);
-        allow delete: if isVerified() && isValidId(realmId) && isValidId(channelId) && isRealmAdminOrOwner(realmId);
+        allow delete: if isVerified() && isValidId(realmId) && isValidId(channelId) && isRealmOwner(realmId);
 
         match /typing/{userId} {
           allow get: if isVerified() && isValidId(realmId) && isValidId(channelId) && isValidId(userId) && isRealmMember(realmId);
@@ -591,7 +582,7 @@ service cloud.firestore {
             isValidId(channelId) &&
             isValidId(messageId) &&
             isRealmMember(realmId) &&
-            (existing().authorId == request.auth.uid || isRealmAdminOrOwner(realmId));
+            (existing().authorId == request.auth.uid || isRealmOwner(realmId));
         }
       }
     }

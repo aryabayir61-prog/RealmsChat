@@ -1,4 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
@@ -20,7 +31,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { ChatMessage, DMThread, LocaleCode, Realm, RealmChannel, UserProfile } from '../shared/types';
+import type {
+  ChatMessage,
+  DMThread,
+  LocaleCode,
+  Realm,
+  RealmChannel,
+  UserProfile,
+} from '../shared/types';
 import { formatMessageTimestamp, shouldGroupMessage } from '../shared/validation';
 import { api } from '../utils/api';
 import { t } from '../utils/i18n';
@@ -90,8 +108,11 @@ export function ChatView({
   const [emojiReplayByMsg, setEmojiReplayByMsg] = useState<Record<string, number>>({});
   const [pickerHoverKey, setPickerHoverKey] = useState<Record<string, number>>({});
 
+  const [composerHeight, setComposerHeight] = useState(24);
+  const [justSent, setJustSent] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
-  const composerInputRef = useRef<HTMLInputElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
 
@@ -107,6 +128,30 @@ export function ChatView({
     setPendingAttachmentUrl(null);
     setUploadError(null);
   }, [scopeType, scopeId]);
+
+  const syncComposerHeight = useCallback(() => {
+    const el = composerInputRef.current;
+    if (!el) return;
+    const prevHeight = el.style.height;
+    el.style.height = '24px';
+    const nextHeight = Math.min(144, Math.max(24, el.scrollHeight));
+    el.style.height = prevHeight;
+    setComposerHeight((curr) => (curr === nextHeight ? curr : nextHeight));
+  }, []);
+
+  useLayoutEffect(() => {
+    syncComposerHeight();
+  }, [composer, scopeId, syncComposerHeight]);
+
+  useEffect(() => {
+    const el = composerInputRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncComposerHeight();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncComposerHeight]);
 
   const title = useMemo(() => {
     if (scopeType === 'channel') return channel?.name ?? 'general';
@@ -167,7 +212,7 @@ export function ChatView({
     }
   };
 
-  const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of Array.from(items)) {
@@ -191,11 +236,12 @@ export function ChatView({
     }
   };
 
-  const handleSend = async (e: FormEvent) => {
+  const handleSend = async (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
     const content = composer.trim();
     const attachmentUrl = pendingAttachmentUrl;
     if (!content && !attachmentUrl) return;
+    setJustSent(true);
     setComposer('');
     setPendingAttachmentUrl(null);
     setUploadError(null);
@@ -220,6 +266,7 @@ export function ChatView({
         replyPreview: replySnapshot,
       });
     } catch (err) {
+      setJustSent(false);
       setComposer(content);
       setPendingAttachmentUrl(attachmentUrl);
       setUploadError(err instanceof Error ? err.message : 'Failed to send message.');
@@ -235,6 +282,9 @@ export function ChatView({
   };
 
   const handleComposerChange = (val: string) => {
+    if (val.length > 0 && justSent) {
+      setJustSent(false);
+    }
     setComposer(val);
     const now = Date.now();
     if (val.trim().length > 0 && now - lastTypingEmitRef.current > 2000) {
@@ -242,6 +292,8 @@ export function ChatView({
       onEmitTyping();
     }
   };
+
+  const canShowSend = composer.trim().length > 0 || Boolean(pendingAttachmentUrl);
 
   const placeholderText =
     scopeType === 'channel'
@@ -586,27 +638,27 @@ export function ChatView({
                           <Pin className="w-3.5 h-3.5" />
                         </button>
                         {isMine && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingMsg(msg);
-                                setEditDraft(msg.content);
-                              }}
-                              title="Edit"
-                              className="w-7 h-7 rounded hover:bg-[#2A2A32] text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => api.deleteMessage(msg.id)}
-                              title="Delete"
-                              className="w-7 h-7 rounded hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMsg(msg);
+                              setEditDraft(msg.content);
+                            }}
+                            title="Edit"
+                            className="w-7 h-7 rounded hover:bg-[#2A2A32] text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isMine && (
+                          <button
+                            type="button"
+                            onClick={() => api.deleteMessage(msg.id)}
+                            title="Delete"
+                            className="w-7 h-7 rounded hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
                       </div>
                     )}
@@ -642,7 +694,7 @@ export function ChatView({
 
                       <div className="min-w-0 flex-1">
                         {!grouped && (
-                          <div className="flex items-baseline gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <button
                               type="button"
                               onClick={() => setSelectedProfile(liveAuthor)}
@@ -865,55 +917,143 @@ export function ChatView({
               }}
             />
 
-            <form
-              onSubmit={handleSend}
-              className="dc-bg-composer rounded-lg px-3 py-2 flex items-center gap-2.5"
-            >
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingPhoto}
-                title={t(locale, 'sendPhoto')}
-                aria-label={t(locale, 'sendPhoto')}
-                className="text-[#B5BAC1] hover:text-white disabled:opacity-50 transition shrink-0"
+            <div className="relative">
+              <motion.form
+                onSubmit={handleSend}
+                animate={{
+                  y: canShowSend ? -1 : 0,
+                  boxShadow:
+                    composerHeight > 24 || canShowSend
+                      ? '0 8px 22px -12px rgba(0, 0, 0, 0.55)'
+                      : '0 0px 0px 0px rgba(0, 0, 0, 0)',
+                }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="dc-bg-composer rounded-lg px-3 py-2 flex items-end gap-2.5 transition-colors duration-300"
               >
-                {uploadingPhoto ? (
-                  <Loader2 className="w-5 h-5 animate-spin text-[#5865F2]" />
-                ) : (
-                  <ImagePlus className="w-5 h-5" />
-                )}
-              </button>
-
-              <input
-                ref={composerInputRef}
-                type="text"
-                value={composer}
-                onChange={(e) => handleComposerChange(e.target.value)}
-                onPaste={handlePaste}
-                placeholder={placeholderText}
-                maxLength={2000}
-                className="flex-1 min-w-0 bg-transparent text-[14px] text-[#F2F3F5] placeholder-[#72767D] outline-none"
-              />
-
-              <button
-                type="button"
-                onClick={() => setShowEmojiPicker((p) => !p)}
-                aria-label="Emoji"
-                className="text-[#B5BAC1] hover:text-white transition shrink-0"
-              >
-                <Smile className="w-5 h-5" />
-              </button>
-
-              {(composer.trim().length > 0 || Boolean(pendingAttachmentUrl)) && (
                 <button
-                  type="submit"
-                  aria-label="Send message"
-                  className="w-8 h-8 rounded-md bg-[#5865F2] hover:bg-[#4752C4] text-white flex items-center justify-center transition shrink-0"
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  title={t(locale, 'sendPhoto')}
+                  aria-label={t(locale, 'sendPhoto')}
+                  className="h-6 flex items-center justify-center text-[#B5BAC1] hover:text-white disabled:opacity-50 transition shrink-0"
                 >
-                  <Send className="w-4 h-4" />
+                  {uploadingPhoto ? (
+                    <Loader2 className="w-5 h-5 animate-spin text-[#5865F2]" />
+                  ) : (
+                    <ImagePlus className="w-5 h-5" />
+                  )}
                 </button>
-              )}
-            </form>
+
+                <motion.div
+                  animate={{ height: composerHeight }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 30, mass: 0.7 }}
+                  className="flex-1 min-w-0 overflow-hidden"
+                >
+                  <textarea
+                    ref={composerInputRef}
+                    rows={1}
+                    value={composer}
+                    onChange={(e) => handleComposerChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void handleSend(e);
+                      }
+                    }}
+                    onPaste={handlePaste}
+                    placeholder={placeholderText}
+                    maxLength={2000}
+                    className={`w-full h-full resize-none bg-transparent text-[14px] leading-6 text-[#F2F3F5] placeholder-[#72767D] outline-none p-0 block ${
+                      composerHeight >= 144 ? 'overflow-y-auto dc-scroll' : 'overflow-hidden'
+                    }`}
+                  />
+                </motion.div>
+
+                <div className="h-6 flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((p) => !p)}
+                    aria-label="Emoji"
+                    className="h-6 flex items-center justify-center text-[#B5BAC1] hover:text-white transition shrink-0"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
+
+                  <AnimatePresence
+                    initial={false}
+                    custom={justSent}
+                    onExitComplete={() => setJustSent(false)}
+                  >
+                    {canShowSend && (
+                      <motion.div
+                        key="composer-send-slot"
+                        custom={justSent}
+                        initial={{ width: 0, opacity: 0 }}
+                        animate={{ width: 42, opacity: 1 }}
+                        exit={{ width: 0, opacity: 0 }}
+                        transition={{ type: 'spring', stiffness: 480, damping: 32, mass: 0.72 }}
+                        className="h-8 -my-1 flex items-center justify-end overflow-hidden shrink-0"
+                      >
+                        <motion.button
+                          type="submit"
+                          aria-label="Send message"
+                          whileHover={{ scale: 1.05 }}
+                          whileTap={{ scale: 0.92 }}
+                          initial={{ scale: 0.45, rotate: -22 }}
+                          animate={{ scale: 1, rotate: 0 }}
+                          exit={{ scale: 0.55, rotate: 16 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 25 }}
+                          className="w-8 h-8 rounded-md bg-[#5865F2] hover:bg-[#4752C4] text-white flex items-center justify-center transition-colors shrink-0 overflow-hidden"
+                        >
+                          <motion.span
+                            custom={justSent}
+                            variants={{
+                              initial: { x: -13, y: 13, scale: 0.5, rotate: -20, opacity: 0 },
+                              animate: {
+                                x: [null, 2.5, 0],
+                                y: [null, -2.5, 0],
+                                scale: [null, 1.08, 1],
+                                rotate: [null, 6, 0],
+                                opacity: 1,
+                                transition: {
+                                  duration: 0.34,
+                                  ease: [0.22, 1, 0.36, 1],
+                                },
+                              },
+                              exit: (wasSent: boolean) =>
+                                wasSent
+                                  ? {
+                                      x: 19,
+                                      y: -19,
+                                      scale: 0.85,
+                                      rotate: 12,
+                                      opacity: 0,
+                                      transition: { duration: 0.22, ease: [0.4, 0, 1, 1] },
+                                    }
+                                  : {
+                                      x: -10,
+                                      y: 10,
+                                      scale: 0.5,
+                                      rotate: -16,
+                                      opacity: 0,
+                                      transition: { duration: 0.16, ease: 'easeIn' },
+                                    },
+                            }}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                            className="flex items-center justify-center pointer-events-none"
+                          >
+                            <Send className="w-4 h-4" />
+                          </motion.span>
+                        </motion.button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </motion.form>
+            </div>
           </div>
         </div>
 
@@ -973,9 +1113,11 @@ export function ChatView({
                         className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
                       >
                         <Avatar user={m} size="sm" borderColor="#161619" />
-                        <p className="text-[13px] font-medium text-[#949BA4] truncate">
-                          {m.displayName}
-                        </p>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-medium text-[#949BA4] truncate">
+                            {m.displayName}
+                          </p>
+                        </div>
                       </button>
                     </motion.div>
                   ))}

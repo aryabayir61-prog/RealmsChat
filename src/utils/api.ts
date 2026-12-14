@@ -382,6 +382,7 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
     bannerUrl: typeof r.bannerUrl === 'string' ? r.bannerUrl : null,
     inviteCode: String(r.inviteCode ?? ''),
     ownerId: String(r.ownerId ?? ''),
+    isPublic: typeof r.isPublic === 'boolean' ? r.isPublic : true,
     createdAt: toMillis(r.createdAt),
     channels,
     members,
@@ -1083,6 +1084,7 @@ export const api = {
           bannerUrl: typeof r.bannerUrl === 'string' ? r.bannerUrl : null,
           inviteCode: String(r.inviteCode ?? ''),
           ownerId: String(r.ownerId ?? ''),
+          isPublic: typeof r.isPublic === 'boolean' ? r.isPublic : true,
           createdAt: toMillis(r.createdAt),
           channels: [],
           members: [],
@@ -1180,6 +1182,7 @@ export const api = {
               bannerUrl: typeof r.bannerUrl === 'string' ? r.bannerUrl : null,
               inviteCode: String(r.inviteCode ?? ''),
               ownerId: String(r.ownerId ?? ''),
+              isPublic: typeof r.isPublic === 'boolean' ? r.isPublic : true,
               createdAt: toMillis(r.createdAt),
               channels: prev?.channels ?? [],
               members: prev?.members ?? [],
@@ -1417,6 +1420,7 @@ export const api = {
       iconColor?: string;
       iconUrl?: string | null;
       bannerUrl?: string | null;
+      isPublic?: boolean;
     }
   ): Promise<{ realm: Realm }> => {
     requireUid();
@@ -1440,6 +1444,9 @@ export const api = {
       patch.bannerUrl = null;
     } else if (typeof payload.bannerUrl === 'string' && isValidUploadUrl(payload.bannerUrl)) {
       patch.bannerUrl = payload.bannerUrl;
+    }
+    if (typeof payload.isPublic === 'boolean') {
+      patch.isPublic = payload.isPublic;
     }
 
     try {
@@ -1505,7 +1512,12 @@ export const api = {
 
   createChannel: async (
     realmId: string,
-    payload: { name: string; type: ChannelType; topic?: string; category?: string }
+    payload: {
+      name: string;
+      type: ChannelType;
+      topic?: string;
+      category?: string;
+    }
   ): Promise<{ realm: Realm; channelId: string }> => {
     requireUid();
     const slug = sanitizeChannelSlug(payload.name);

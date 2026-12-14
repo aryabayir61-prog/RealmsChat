@@ -192,30 +192,31 @@ export function RealmSidebar({
               </button>
 
               {isOwner && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenServerSettings();
-                  }}
-                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
-                >
-                  <span>{t(locale, 'serverSettings')}</span>
-                  <Settings className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenServerSettings();
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                  >
+                    <span>{t(locale, 'serverSettings')}</span>
+                    <Settings className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenCreateChannel();
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                  >
+                    <span>{t(locale, 'createChannel')}</span>
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenCreateChannel();
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
-              >
-                <span>{t(locale, 'createChannel')}</span>
-                <Plus className="w-3.5 h-3.5" />
-              </button>
 
               <div className="my-1 border-t border-[#26262C]" />
 
@@ -292,15 +293,17 @@ export function RealmSidebar({
                   />
                   <span>{displayCat}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenCreateChannel}
-                  title={t(locale, 'createChannel')}
-                  aria-label={t(locale, 'createChannel')}
-                  className="text-[#949BA4] hover:text-white p-0.5 rounded transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreateChannel}
+                    title={t(locale, 'createChannel')}
+                    aria-label={t(locale, 'createChannel')}
+                    className="text-[#949BA4] hover:text-white p-0.5 rounded transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
               {!isCollapsed && (
