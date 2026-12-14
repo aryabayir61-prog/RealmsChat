@@ -25,8 +25,10 @@ import { formatMessageTimestamp, shouldGroupMessage } from '../shared/validation
 import { api } from '../utils/api';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
+import { hasAnyEmoji } from '../utils/notoEmoji';
 import { uploadImageFile } from '../utils/upload';
 import { Avatar } from './Avatar';
+import { MessageRichContent, NotoEmoji } from './NotoEmoji';
 import { ProfileCard } from './ProfileCard';
 import { TransparentLogo } from './TransparentLogo';
 
@@ -85,6 +87,8 @@ export function ChatView({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<UserProfile | null>(null);
   const [copiedInviteCard, setCopiedInviteCard] = useState(false);
+  const [emojiReplayByMsg, setEmojiReplayByMsg] = useState<Record<string, number>>({});
+  const [pickerHoverKey, setPickerHoverKey] = useState<Record<string, number>>({});
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLInputElement>(null);
@@ -369,7 +373,7 @@ export function ChatView({
                           <X className="w-3 h-3" />
                         </button>
                       </div>
-                      <p className="text-[#DBDEE1] break-words">{pm.content}</p>
+                      <MessageRichContent content={pm.content} inlineSize={18} />
                     </div>
                   ))}
                 </div>
@@ -526,12 +530,23 @@ export function ChatView({
                   );
                 }
 
+                const msgHasEmoji = Boolean(
+                  (msg.content && hasAnyEmoji(msg.content)) || msg.reactions.length > 0
+                );
+
                 return (
                   <motion.div
                     key={msg.id}
                     initial={{ opacity: 0, y: 5 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.14 }}
+                    onMouseEnter={() => {
+                      if (!msgHasEmoji) return;
+                      setEmojiReplayByMsg((prevMap) => ({
+                        ...prevMap,
+                        [msg.id]: (prevMap[msg.id] ?? 0) + 1,
+                      }));
+                    }}
                     className={`group relative rounded-md px-2 py-0.5 hover:bg-[#222227]/75 transition ${
                       grouped ? 'mt-0' : 'mt-3.5 pt-1'
                     }`}
@@ -669,14 +684,11 @@ export function ChatView({
                         ) : (
                           <>
                             {msg.content && (
-                              <p className="text-[14px] text-[#DBDEE1] leading-[1.42] break-words whitespace-pre-wrap">
-                                {msg.content}
-                                {msg.editedAt && (
-                                  <span className="ml-1.5 text-[10px] text-[#80848E]">
-                                    {t(locale, 'edited')}
-                                  </span>
-                                )}
-                              </p>
+                              <MessageRichContent
+                                content={msg.content}
+                                replayKey={emojiReplayByMsg[msg.id] ?? 0}
+                                editedLabel={msg.editedAt ? t(locale, 'edited') : null}
+                              />
                             )}
                             {msg.attachmentUrl && (
                               <div className={msg.content ? 'mt-2' : 'mt-0.5'}>
@@ -713,7 +725,11 @@ export function ChatView({
                                       : 'bg-[#222227] border-[#2E2E36] text-[#B5BAC1] hover:border-[#4E5058]'
                                   }`}
                                 >
-                                  <span>{rx.emoji}</span>
+                                  <NotoEmoji
+                                    emoji={rx.emoji}
+                                    size={16}
+                                    replayKey={emojiReplayByMsg[msg.id] ?? 0}
+                                  />
                                   <span className="font-mono text-[11px] font-semibold">
                                     {rx.userIds.length}
                                   </span>
@@ -815,14 +831,22 @@ export function ChatView({
                     <button
                       key={emo}
                       type="button"
+                      onMouseEnter={() =>
+                        setPickerHoverKey((prev) => ({ ...prev, [emo]: (prev[emo] ?? 0) + 1 }))
+                      }
                       onClick={() => {
                         setComposer((c) => `${c}${emo}`);
                         setShowEmojiPicker(false);
                         composerInputRef.current?.focus();
                       }}
-                      className="w-8 h-8 rounded-lg hover:bg-[#27272E] text-base flex items-center justify-center transition"
+                      className="w-8 h-8 rounded-lg hover:bg-[#27272E] flex items-center justify-center transition"
                     >
-                      {emo}
+                      <NotoEmoji
+                        emoji={emo}
+                        size={22}
+                        autoPlayOnMount={false}
+                        replayKey={pickerHoverKey[emo] ?? 0}
+                      />
                     </button>
                   ))}
                 </motion.div>
