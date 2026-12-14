@@ -566,6 +566,7 @@ export default function App() {
                   />
                 ) : (
                   <RealmSidebar
+                    key={activeRealm.id}
                     realm={activeRealm}
                     user={user}
                     locale={locale}

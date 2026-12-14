@@ -45,12 +45,20 @@ export function RealmSidebar({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isOwner = realm.ownerId === user.id;
-  const prevMemberIdsRef = useRef<string[]>([]);
+  const prevRealmIdRef = useRef<string>(realm.id);
+  const prevMemberIdsRef = useRef<string[]>(realm.members.map((m) => m.userId));
 
   useEffect(() => {
     const currentIds = realm.members.map((m) => m.userId);
+
+    if (prevRealmIdRef.current !== realm.id) {
+      prevRealmIdRef.current = realm.id;
+      prevMemberIdsRef.current = currentIds;
+      return;
+    }
+
     const prevIds = prevMemberIdsRef.current;
-    if (prevIds.length > 0) {
+    if (prevIds.length > 0 && !user.deafened) {
       const joined = currentIds.some((id) => !prevIds.includes(id) && id !== user.id);
       const left = prevIds.some((id) => !currentIds.includes(id) && id !== user.id);
       if (joined) {
@@ -60,7 +68,7 @@ export function RealmSidebar({
       }
     }
     prevMemberIdsRef.current = currentIds;
-  }, [realm.members, user.id]);
+  }, [realm.id, realm.members, user.id, user.deafened]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
