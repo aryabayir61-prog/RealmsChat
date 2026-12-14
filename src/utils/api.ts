@@ -52,6 +52,78 @@ const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const profileCache = new Map<string, UserProfile>();
 const channelToRealmMap = new Map<string, string>();
 const messageScopeMap = new Map<string, { scopeType: 'channel' | 'dm'; scopeId: string; realmId?: string }>();
+const liveProfileUnsubs = new Map<string, Unsubscribe>();
+const liveProfileCallbacks = new Map<string, Set<() => void>>();
+const lastPrivateProfileData = new Map<string, Record<string, unknown> | null>();
+
+function attachSharedProfileListener(uid: string, onProfileUpdate: () => void): () => void {
+  let set = liveProfileCallbacks.get(uid);
+  if (!set) {
+    set = new Set();
+    liveProfileCallbacks.set(uid, set);
+  }
+  set.add(onProfileUpdate);
+
+  if (!liveProfileUnsubs.has(uid)) {
+    const unsub = onSnapshot(
+      doc(db, 'users_public', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const priv = lastPrivateProfileData.get(uid) ?? null;
+        mapPublicDocToProfile(snap.data() as Record<string, unknown>, priv);
+        const cbs = liveProfileCallbacks.get(uid);
+        if (cbs) {
+          cbs.forEach((cb) => cb());
+        }
+      },
+      () => {
+        // Ignore transient profile listener errors
+      }
+    );
+    liveProfileUnsubs.set(uid, unsub);
+  }
+
+  return () => {
+    const curSet = liveProfileCallbacks.get(uid);
+    if (!curSet) return;
+    curSet.delete(onProfileUpdate);
+    if (curSet.size === 0) {
+      liveProfileCallbacks.delete(uid);
+      const unsub = liveProfileUnsubs.get(uid);
+      if (unsub) {
+        unsub();
+        liveProfileUnsubs.delete(uid);
+      }
+    }
+  };
+}
+
+function createDynamicProfileWatcher(onUpdate: () => void) {
+  const watchedUnsubs = new Map<string, () => void>();
+
+  return {
+    sync(uids: string[]) {
+      const target = new Set(uids.filter(Boolean));
+      for (const [id, unsub] of watchedUnsubs.entries()) {
+        if (!target.has(id)) {
+          unsub();
+          watchedUnsubs.delete(id);
+        }
+      }
+      for (const id of target) {
+        if (!watchedUnsubs.has(id)) {
+          watchedUnsubs.set(id, attachSharedProfileListener(id, onUpdate));
+        }
+      }
+    },
+    dispose() {
+      for (const unsub of watchedUnsubs.values()) {
+        unsub();
+      }
+      watchedUnsubs.clear();
+    },
+  };
+}
 
 function toMillis(val: unknown): number {
   if (typeof val === 'number') return val;
@@ -342,7 +414,59 @@ export const api = {
     }
     if (!pubSnap.exists()) return null;
     const privData = privSnap.exists() ? (privSnap.data() as Record<string, unknown>) : null;
+    lastPrivateProfileData.set(uid, privData);
     return mapPublicDocToProfile(pubSnap.data() as Record<string, unknown>, privData);
+  },
+
+  subscribeCurrentUser: (
+    uid: string,
+    onData: (user: UserProfile | null) => void,
+    onError: (err: Error) => void
+  ): Unsubscribe => {
+    let latestPub: Record<string, unknown> | null = null;
+    let latestPriv: Record<string, unknown> | null = lastPrivateProfileData.get(uid) ?? null;
+
+    const emitIfReady = () => {
+      if (!latestPub) return;
+      onData(mapPublicDocToProfile(latestPub, latestPriv));
+    };
+
+    const unsubPub = onSnapshot(
+      doc(db, 'users_public', uid),
+      (snap) => {
+        if (!snap.exists()) {
+          latestPub = null;
+          onData(null);
+          return;
+        }
+        latestPub = snap.data() as Record<string, unknown>;
+        emitIfReady();
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, `users_public/${uid}`);
+        } catch (err) {
+          onError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    );
+
+    const unsubPriv = onSnapshot(
+      doc(db, 'users_private', uid),
+      (snap) => {
+        latestPriv = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        lastPrivateProfileData.set(uid, latestPriv);
+        emitIfReady();
+      },
+      () => {
+        // Non-fatal private doc listener error
+      }
+    );
+
+    return () => {
+      unsubPub();
+      unsubPriv();
+    };
   },
 
   completeProfileSetup: async (payload: {
@@ -442,6 +566,12 @@ export const api = {
       }
     }
     await signOut(auth);
+    for (const unsub of liveProfileUnsubs.values()) {
+      unsub();
+    }
+    liveProfileUnsubs.clear();
+    liveProfileCallbacks.clear();
+    lastPrivateProfileData.clear();
     profileCache.clear();
     channelToRealmMap.clear();
     messageScopeMap.clear();
@@ -685,53 +815,66 @@ export const api = {
     onError: (err: Error) => void
   ): Unsubscribe => {
     const path = 'friends';
+    let latestDocs: Record<string, unknown>[] = [];
+    let hasSnapshot = false;
+
+    const buildAndEmit = (profiles?: Map<string, UserProfile>) => {
+      if (!hasSnapshot) return;
+      const list: FriendRelation[] = [];
+      for (const d of latestDocs) {
+        const parts = Array.isArray(d.participantIds) ? d.participantIds.map(String) : [];
+        const otherId = parts.find((p) => p !== uid);
+        if (!otherId) continue;
+        const user = profiles?.get(otherId) ?? profileCache.get(otherId);
+        if (!user) continue;
+
+        const rawState = String(d.state ?? 'pending');
+        let state: FriendState | null = null;
+        if (rawState === 'accepted') {
+          state = 'accepted';
+        } else if (rawState === 'blocked') {
+          if (d.blockedBy === uid) state = 'blocked';
+          else continue;
+        } else if (rawState === 'pending') {
+          state = d.requesterId === uid ? 'pending_outgoing' : 'pending_incoming';
+        }
+
+        if (!state) continue;
+        list.push({
+          id: String(d.id),
+          user,
+          state,
+          note: typeof d.note === 'string' ? d.note : '',
+          createdAt: toMillis(d.createdAt),
+        });
+      }
+      onData(list);
+    };
+
+    const profileWatcher = createDynamicProfileWatcher(() => {
+      buildAndEmit();
+    });
+
     const q = query(
       collection(db, path),
       where('participantIds', 'array-contains', uid),
       limit(100)
     );
-    return onSnapshot(
+    const unsubFriends = onSnapshot(
       q,
       async (snapshot) => {
-        const docs = snapshot.docs.map((d) => d.data() as Record<string, unknown>);
-        const otherUids = docs
+        latestDocs = snapshot.docs.map((d) => d.data() as Record<string, unknown>);
+        hasSnapshot = true;
+        const otherUids = latestDocs
           .map((d) => {
             const parts = Array.isArray(d.participantIds) ? d.participantIds.map(String) : [];
             return parts.find((p) => p !== uid) ?? '';
           })
           .filter(Boolean);
 
+        profileWatcher.sync(otherUids);
         const profiles = await fetchPublicProfiles(otherUids);
-        const list: FriendRelation[] = [];
-
-        for (const d of docs) {
-          const parts = Array.isArray(d.participantIds) ? d.participantIds.map(String) : [];
-          const otherId = parts.find((p) => p !== uid);
-          if (!otherId) continue;
-          const user = profiles.get(otherId);
-          if (!user) continue;
-
-          const rawState = String(d.state ?? 'pending');
-          let state: FriendState | null = null;
-          if (rawState === 'accepted') {
-            state = 'accepted';
-          } else if (rawState === 'blocked') {
-            if (d.blockedBy === uid) state = 'blocked';
-            else continue;
-          } else if (rawState === 'pending') {
-            state = d.requesterId === uid ? 'pending_outgoing' : 'pending_incoming';
-          }
-
-          if (!state) continue;
-          list.push({
-            id: String(d.id),
-            user,
-            state,
-            note: typeof d.note === 'string' ? d.note : '',
-            createdAt: toMillis(d.createdAt),
-          });
-        }
-        onData(list);
+        buildAndEmit(profiles);
       },
       (error) => {
         try {
@@ -741,6 +884,11 @@ export const api = {
         }
       }
     );
+
+    return () => {
+      unsubFriends();
+      profileWatcher.dispose();
+    };
   },
 
   createDM: async (payload: {
@@ -850,44 +998,59 @@ export const api = {
     onError: (err: Error) => void
   ): Unsubscribe => {
     const path = 'dms';
+    let latestDocs: Record<string, unknown>[] = [];
+    let hasSnapshot = false;
+
+    const buildAndEmit = (profiles?: Map<string, UserProfile>) => {
+      if (!hasSnapshot) return;
+      const readMap = getDmReadMap(uid);
+      const threads: DMThread[] = latestDocs
+        .map((d) => {
+          const id = String(d.id);
+          const pIds = Array.isArray(d.participantIds) ? d.participantIds.map(String) : [];
+          const lastMessageAt =
+            typeof d.lastMessageAt === 'number' ? d.lastMessageAt : toMillis(d.createdAt);
+          const lastRead = readMap[id] ?? 0;
+          const hasUnread = Boolean(d.lastMessagePreview) && lastMessageAt > lastRead;
+          return {
+            id,
+            isGroup: Boolean(d.isGroup),
+            name: typeof d.name === 'string' ? d.name : null,
+            ownerId: typeof d.ownerId === 'string' ? d.ownerId : null,
+            participants: pIds
+              .map((pid) => profiles?.get(pid) ?? profileCache.get(pid))
+              .filter(Boolean) as UserProfile[],
+            lastMessageAt,
+            lastMessagePreview:
+              typeof d.lastMessagePreview === 'string' ? d.lastMessagePreview : null,
+            unreadCount: hasUnread ? 1 : 0,
+          };
+        })
+        .sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+
+      onData(threads);
+    };
+
+    const profileWatcher = createDynamicProfileWatcher(() => {
+      buildAndEmit();
+    });
+
     const q = query(
       collection(db, path),
       where('participantIds', 'array-contains', uid),
       limit(50)
     );
-    return onSnapshot(
+    const unsubDms = onSnapshot(
       q,
       async (snapshot) => {
-        const docs = snapshot.docs.map((d) => d.data() as Record<string, unknown>);
-        const allUids = docs.flatMap((d) =>
+        latestDocs = snapshot.docs.map((d) => d.data() as Record<string, unknown>);
+        hasSnapshot = true;
+        const allUids = latestDocs.flatMap((d) =>
           Array.isArray(d.participantIds) ? d.participantIds.map(String) : []
         );
+        profileWatcher.sync(allUids);
         const profiles = await fetchPublicProfiles(allUids);
-        const readMap = getDmReadMap(uid);
-
-        const threads: DMThread[] = docs
-          .map((d) => {
-            const id = String(d.id);
-            const pIds = Array.isArray(d.participantIds) ? d.participantIds.map(String) : [];
-            const lastMessageAt =
-              typeof d.lastMessageAt === 'number' ? d.lastMessageAt : toMillis(d.createdAt);
-            const lastRead = readMap[id] ?? 0;
-            const hasUnread = Boolean(d.lastMessagePreview) && lastMessageAt > lastRead;
-            return {
-              id,
-              isGroup: Boolean(d.isGroup),
-              name: typeof d.name === 'string' ? d.name : null,
-              ownerId: typeof d.ownerId === 'string' ? d.ownerId : null,
-              participants: pIds.map((pid) => profiles.get(pid)).filter(Boolean) as UserProfile[],
-              lastMessageAt,
-              lastMessagePreview:
-                typeof d.lastMessagePreview === 'string' ? d.lastMessagePreview : null,
-              unreadCount: hasUnread ? 1 : 0,
-            };
-          })
-          .sort((a, b) => b.lastMessageAt - a.lastMessageAt);
-
-        onData(threads);
+        buildAndEmit(profiles);
       },
       (error) => {
         try {
@@ -897,6 +1060,11 @@ export const api = {
         }
       }
     );
+
+    return () => {
+      unsubDms();
+      profileWatcher.dispose();
+    };
   },
 
   discoverRealms: async (): Promise<{ realms: Realm[] }> => {
@@ -957,6 +1125,34 @@ export const api = {
       onData(Array.from(realmsMap.values()).sort((a, b) => a.createdAt - b.createdAt));
     };
 
+    const syncProfileWatcher = () => {
+      const allMemberIds: string[] = [];
+      for (const realm of realmsMap.values()) {
+        for (const member of realm.members) {
+          if (member.userId) allMemberIds.push(member.userId);
+        }
+      }
+      memberProfileWatcher.sync(allMemberIds);
+    };
+
+    const memberProfileWatcher = createDynamicProfileWatcher(() => {
+      let changed = false;
+      for (const [realmId, realm] of realmsMap.entries()) {
+        const updatedMembers = realm.members.map((member) => {
+          const fresh = profileCache.get(member.userId);
+          if (fresh && fresh !== member.user) {
+            changed = true;
+            return { ...member, user: fresh };
+          }
+          return member;
+        });
+        if (changed) {
+          realmsMap.set(realmId, { ...realm, members: updatedMembers });
+        }
+      }
+      if (changed) emit();
+    });
+
     const syncRealmSubs = (realmIds: string[]) => {
       const nextSet = new Set(realmIds);
       for (const [existingId, unsubs] of subListeners.entries()) {
@@ -988,6 +1184,7 @@ export const api = {
               channels: prev?.channels ?? [],
               members: prev?.members ?? [],
             });
+            syncProfileWatcher();
             emit();
           })
         );
@@ -1053,6 +1250,7 @@ export const api = {
               const prev = realmsMap.get(realmId);
               if (prev) {
                 realmsMap.set(realmId, { ...prev, members });
+                syncProfileWatcher();
                 emit();
               }
             }
@@ -1062,6 +1260,7 @@ export const api = {
         subListeners.set(realmId, unsubs);
       }
 
+      syncProfileWatcher();
       if (realmIds.length === 0) emit();
     };
 
@@ -1092,6 +1291,7 @@ export const api = {
 
     return () => {
       unsubRoot();
+      memberProfileWatcher.dispose();
       for (const unsubs of subListeners.values()) {
         unsubs.forEach((u) => u());
       }

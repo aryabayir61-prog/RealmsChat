@@ -8,6 +8,7 @@ interface ProfileCardProps {
   user: UserProfile;
   locale: LocaleCode;
   isSelf?: boolean;
+  pulseKey?: number;
   onMessage?: () => void;
   onAddFriend?: () => void;
   onEditProfile?: () => void;
@@ -18,6 +19,7 @@ export function ProfileCard({
   user,
   locale,
   isSelf = false,
+  pulseKey,
   onMessage,
   onAddFriend,
   onEditProfile,
@@ -97,7 +99,7 @@ export function ProfileCard({
         >
           {/* Overlapping Avatar */}
           <div className="absolute -top-11 left-4 rounded-full ring-[5px] ring-[#15151A] bg-[#15151A]">
-            <Avatar user={user} size="xl" borderColor="#15151A" />
+            <Avatar user={user} size="xl" borderColor="#15151A" pulseKey={pulseKey} />
           </div>
 
           {/* Action Buttons top-right */}

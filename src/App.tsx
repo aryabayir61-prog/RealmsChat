@@ -210,10 +210,23 @@ export default function App() {
     }
   }, [user, activeView, activeDmId]);
 
-  // Live Firestore subscriptions: friends, DMs, realms (gated on authReady + user)
+  // Live Firestore subscriptions: current user, friends, DMs, realms (gated on authReady + user)
   useEffect(() => {
     if (!authReady || !fbUser || !user) return;
     const uid = fbUser.uid;
+
+    const unsubCurrentUser = api.subscribeCurrentUser(
+      uid,
+      (nextProfile) => {
+        if (nextProfile) {
+          soundEngine.setConfig(nextProfile.soundPack);
+          setUser(nextProfile);
+        }
+      },
+      (err) => {
+        console.error(err);
+      }
+    );
 
     const unsubFriends = api.subscribeFriends(
       uid,
@@ -261,6 +274,7 @@ export default function App() {
     );
 
     return () => {
+      unsubCurrentUser();
       unsubFriends();
       unsubDms();
       unsubRealms();
@@ -360,8 +374,35 @@ export default function App() {
   };
 
   const handleChangeStatus = async (status: UserStatus) => {
-    const res = await api.updateProfile({ status });
-    setUser(res.user);
+    const prevUser = userRef.current;
+    if (!prevUser) return;
+    const optimisticUser: UserProfile = {
+      ...prevUser,
+      status,
+      effectiveStatus: status,
+    };
+    setUser(optimisticUser);
+    setRealms((prev) =>
+      prev.map((realm) => ({
+        ...realm,
+        members: realm.members.map((m) =>
+          m.userId === prevUser.id ? { ...m, user: optimisticUser } : m
+        ),
+      }))
+    );
+    setDms((prev) =>
+      prev.map((dm) => ({
+        ...dm,
+        participants: dm.participants.map((p) => (p.id === prevUser.id ? optimisticUser : p)),
+      }))
+    );
+    try {
+      const res = await api.updateProfile({ status });
+      setUser(res.user);
+    } catch (err) {
+      console.error(err);
+      setUser(prevUser);
+    }
   };
 
   const handleStartDmWithUser = async (targetUserId: string) => {

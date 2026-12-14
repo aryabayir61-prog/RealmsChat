@@ -4,7 +4,7 @@ import { Check, Copy, HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lu
 import type { LocaleCode, UserProfile, UserStatus } from '../shared/types';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
-import { Avatar, StatusDot } from './Avatar';
+import { Avatar, STATUS_VISUAL_CONFIG, StatusDot } from './Avatar';
 
 import { ProfileCard } from './ProfileCard';
 
@@ -17,6 +17,36 @@ interface UserDockProps {
   onOpenSettings: () => void;
 }
 
+interface StatusFxBurst {
+  status: UserStatus;
+  key: number;
+}
+
+const STATUS_TEXT_MOTION: Record<
+  UserStatus,
+  {
+    initial: { opacity: number; x?: number; y?: number; scale?: number };
+    exit: { opacity: number; x?: number; y?: number; scale?: number };
+  }
+> = {
+  online: {
+    initial: { opacity: 0, y: 5, scale: 0.96 },
+    exit: { opacity: 0, y: -4, scale: 0.98 },
+  },
+  idle: {
+    initial: { opacity: 0, x: -4, scale: 0.97 },
+    exit: { opacity: 0, x: 4, scale: 0.97 },
+  },
+  dnd: {
+    initial: { opacity: 0, scale: 0.92 },
+    exit: { opacity: 0, scale: 0.94 },
+  },
+  offline: {
+    initial: { opacity: 0, y: -4, scale: 0.98 },
+    exit: { opacity: 0, y: 4, scale: 0.96 },
+  },
+};
+
 export function UserDock({
   user,
   locale,
@@ -27,7 +57,29 @@ export function UserDock({
 }: UserDockProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedHandle, setCopiedHandle] = useState(false);
+  const [statusFx, setStatusFx] = useState<StatusFxBurst | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const lastKnownStatusRef = useRef<UserStatus>(user.status);
+
+  useEffect(() => {
+    soundEngine.preloadStatusSounds();
+  }, []);
+
+  useEffect(() => {
+    if (menuOpen) {
+      soundEngine.preloadStatusSounds();
+    }
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (lastKnownStatusRef.current !== user.status) {
+      lastKnownStatusRef.current = user.status;
+      setStatusFx((prev) => ({
+        status: user.status,
+        key: (prev?.key ?? 0) + 1,
+      }));
+    }
+  }, [user.status]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -49,6 +101,9 @@ export function UserDock({
   const currentStatusText =
     statusLabels.find((s) => s.id === user.status)?.label ?? t(locale, 'statusOnline');
 
+  const activeCfg = STATUS_VISUAL_CONFIG[user.status];
+  const textMotion = STATUS_TEXT_MOTION[user.status];
+
   return (
     <div ref={menuRef} className="relative w-full">
       <AnimatePresence>
@@ -64,6 +119,7 @@ export function UserDock({
               user={user}
               locale={locale}
               isSelf
+              pulseKey={statusFx?.key}
               onEditProfile={() => {
                 setMenuOpen(false);
                 onOpenSettings();
@@ -98,15 +154,16 @@ export function UserDock({
                     type="button"
                     whileTap={{ scale: 0.97 }}
                     onClick={() => {
-                      if (item.id === 'online') soundEngine.playStatusOnline();
-                      else if (item.id === 'idle') soundEngine.playStatusIdle();
-                      else if (item.id === 'dnd') soundEngine.playStatusDnd();
-                      else if (item.id === 'offline') soundEngine.playStatusOffline();
-
+                      lastKnownStatusRef.current = item.id;
+                      setStatusFx((prev) => ({
+                        status: item.id,
+                        key: (prev?.key ?? 0) + 1,
+                      }));
+                      soundEngine.playStatus(item.id);
                       onChangeStatus(item.id);
                       setMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs transition ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs transition text-left ${
                       user.status === item.id
                         ? 'bg-[#5865F2]/20 text-white font-semibold'
                         : 'text-[#B5BAC1] hover:bg-[#27272E] hover:text-white'
@@ -116,10 +173,11 @@ export function UserDock({
                       whileHover={{ scale: 1.2 }}
                       whileTap={{ scale: 0.9 }}
                       transition={{ type: 'spring', stiffness: 400, damping: 15 }}
+                      className="w-3 h-3 flex items-center justify-center shrink-0 leading-none"
                     >
-                      <StatusDot status={item.id} className="w-2.5 h-2.5" />
+                      <StatusDot status={item.id} className="w-2.5 h-2.5 shrink-0" />
                     </motion.div>
-                    <span>{item.label}</span>
+                    <span className="leading-none">{item.label}</span>
                   </motion.button>
                 ))}
               </div>
@@ -135,14 +193,37 @@ export function UserDock({
           onClick={() => setMenuOpen((p) => !p)}
           className="flex items-center gap-2 min-w-0 flex-1 rounded-lg px-1.5 py-1 hover:bg-[#25252B] transition text-left"
         >
-          <Avatar user={user} size="sm" borderColor="#1A1A1E" />
+          <Avatar user={user} size="sm" borderColor="#1A1A1E" pulseKey={statusFx?.key} />
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold text-[#F2F3F5] truncate leading-tight">
               {user.displayName}
             </p>
-            <p className="text-[11px] text-[#949BA4] truncate leading-tight">
-              {currentStatusText}
-            </p>
+            <div className="h-[15px] flex items-center overflow-hidden">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.p
+                  key={`${user.status}-${statusFx?.key ?? 0}`}
+                  initial={textMotion.initial}
+                  animate={{
+                    opacity: 1,
+                    x: user.status === 'dnd' && statusFx ? [0, -1.5, 1.5, 0] : 0,
+                    y: 0,
+                    scale: 1,
+                  }}
+                  exit={textMotion.exit}
+                  transition={{
+                    duration: activeCfg.duration * 0.65,
+                    x: {
+                      duration: 0.28,
+                      times: [0, 0.35, 0.7, 1],
+                    },
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="text-[11px] text-[#949BA4] truncate leading-tight"
+                >
+                  {currentStatusText}
+                </motion.p>
+              </AnimatePresence>
+            </div>
           </div>
         </button>
 

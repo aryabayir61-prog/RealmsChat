@@ -1,9 +1,17 @@
-import type { SoundPack } from '../shared/types';
+import type { SoundPack, UserStatus } from '../shared/types';
+
+const STATUS_SOUND_URLS: Record<UserStatus, string> = {
+  online: '/assets/aistudio/status_online_realmsstyle_ad428225.mp3',
+  idle: '/assets/aistudio/status_idle_realmsstyle_ba80cf86.mp3',
+  dnd: '/assets/aistudio/status_do_not_disturb_realmsstyle_57ee2ef7.mp3',
+  offline: '/assets/aistudio/status_invisible_offline_realmsstyle_0299a895.mp3',
+};
 
 class RealmsSoundEngine {
   private pack: SoundPack = 'obsidian';
   private volume = 0.65;
   private audioCache = new Map<string, HTMLAudioElement>();
+  private preloadedStatus = false;
 
   public setConfig(pack: SoundPack, volume?: number) {
     this.pack = pack;
@@ -16,12 +24,30 @@ class RealmsSoundEngine {
     return { pack: this.pack, volume: this.volume };
   }
 
+  public preloadStatusSounds() {
+    if (this.preloadedStatus || typeof Audio === 'undefined') return;
+    this.preloadedStatus = true;
+    for (const src of Object.values(STATUS_SOUND_URLS)) {
+      try {
+        if (!this.audioCache.has(src)) {
+          const audio = new Audio(src);
+          audio.preload = 'auto';
+          audio.load();
+          this.audioCache.set(src, audio);
+        }
+      } catch {
+        // Ignore preload error
+      }
+    }
+  }
+
   private playSoundFile(src: string) {
     if (this.pack === 'silent' || this.volume <= 0.001) return;
     try {
       let audio = this.audioCache.get(src);
       if (!audio) {
         audio = new Audio(src);
+        audio.preload = 'auto';
         this.audioCache.set(src, audio);
       }
       audio.currentTime = 0;
@@ -76,20 +102,24 @@ class RealmsSoundEngine {
     this.playSoundFile('/assets/aistudio/realms_drive_sound_6c9057f9.wav');
   }
 
+  public playStatus(status: UserStatus) {
+    this.playSoundFile(STATUS_SOUND_URLS[status]);
+  }
+
   public playStatusOnline() {
-    this.playSoundFile('/assets/aistudio/status_online_realmsstyle_ad428225.mp3');
+    this.playSoundFile(STATUS_SOUND_URLS.online);
   }
 
   public playStatusIdle() {
-    this.playSoundFile('/assets/aistudio/status_idle_realmsstyle_ba80cf86.mp3');
+    this.playSoundFile(STATUS_SOUND_URLS.idle);
   }
 
   public playStatusDnd() {
-    this.playSoundFile('/assets/aistudio/status_do_not_disturb_realmsstyle_57ee2ef7.mp3');
+    this.playSoundFile(STATUS_SOUND_URLS.dnd);
   }
 
   public playStatusOffline() {
-    this.playSoundFile('/assets/aistudio/status_invisible_offline_realmsstyle_0299a895.mp3');
+    this.playSoundFile(STATUS_SOUND_URLS.offline);
   }
 
   public playUiTick() {}

@@ -125,6 +125,18 @@ export function ChatView({
     );
   }, [messages, searchQuery]);
 
+  const liveMemberMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    members.forEach((m) => map.set(m.id, m));
+    map.set(currentUser.id, currentUser);
+    return map;
+  }, [members, currentUser]);
+
+  const liveSelectedProfile = useMemo(
+    () => (selectedProfile ? liveMemberMap.get(selectedProfile.id) ?? selectedProfile : null),
+    [selectedProfile, liveMemberMap]
+  );
+
   const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
   const onlineMembers = useMemo(
     () => members.filter((m) => m.effectiveStatus !== 'offline'),
@@ -477,6 +489,7 @@ export function ChatView({
                 const grouped = shouldGroupMessage(prev, msg);
                 const isMine = msg.authorId === currentUser.id;
                 const isEditing = editingMsg?.id === msg.id;
+                const liveAuthor = liveMemberMap.get(msg.authorId) ?? msg.author;
 
                 if (msg.isSystem) {
                   return (
@@ -605,10 +618,10 @@ export function ChatView({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setSelectedProfile(msg.author)}
+                          onClick={() => setSelectedProfile(liveAuthor)}
                           className="shrink-0 mt-0.5"
                         >
-                          <Avatar user={msg.author} size="md" showStatus={false} />
+                          <Avatar user={liveAuthor} size="md" showStatus={false} />
                         </button>
                       )}
 
@@ -617,10 +630,10 @@ export function ChatView({
                           <div className="flex items-baseline gap-2">
                             <button
                               type="button"
-                              onClick={() => setSelectedProfile(msg.author)}
+                              onClick={() => setSelectedProfile(liveAuthor)}
                               className="text-[14px] font-semibold text-[#F2F3F5] hover:underline"
                             >
-                              {msg.author.displayName}
+                              {liveAuthor.displayName}
                             </button>
                             <span className="text-[11px] text-[#80848E]">
                               {formatMessageTimestamp(msg.createdAt)}
@@ -924,17 +937,23 @@ export function ChatView({
                 </p>
                 <div className="space-y-0.5 opacity-60">
                   {offlineMembers.map((m) => (
-                    <button
+                    <motion.div
                       key={m.id}
-                      type="button"
-                      onClick={() => setSelectedProfile(m)}
-                      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     >
-                      <Avatar user={m} size="sm" borderColor="#161619" />
-                      <p className="text-[13px] font-medium text-[#949BA4] truncate">
-                        {m.displayName}
-                      </p>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfile(m)}
+                        className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                      >
+                        <Avatar user={m} size="sm" borderColor="#161619" />
+                        <p className="text-[13px] font-medium text-[#949BA4] truncate">
+                          {m.displayName}
+                        </p>
+                      </button>
+                    </motion.div>
                   ))}
                 </div>
               </div>
@@ -945,7 +964,7 @@ export function ChatView({
 
       {/* Quick User Profile Card Modal (with Banner + Dominant-Color Blur) */}
       <AnimatePresence>
-        {selectedProfile && (
+        {liveSelectedProfile && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -960,9 +979,9 @@ export function ChatView({
               onClick={(e) => e.stopPropagation()}
             >
               <ProfileCard
-                user={selectedProfile}
+                user={liveSelectedProfile}
                 locale={locale}
-                isSelf={selectedProfile.id === currentUser.id}
+                isSelf={liveSelectedProfile.id === currentUser.id}
                 onClose={() => setSelectedProfile(null)}
                 onEditProfile={
                   onOpenUserSettings
@@ -973,13 +992,13 @@ export function ChatView({
                     : undefined
                 }
                 onMessage={async () => {
-                  const id = selectedProfile.id;
+                  const id = liveSelectedProfile.id;
                   setSelectedProfile(null);
                   await onStartDmWithUser(id);
                 }}
                 onAddFriend={async () => {
                   try {
-                    await onSendFriendRequestByHandle(selectedProfile.username);
+                    await onSendFriendRequestByHandle(liveSelectedProfile.username);
                   } catch {
                     // Already friends or pending
                   }
