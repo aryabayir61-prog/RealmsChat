@@ -67,7 +67,7 @@ export function RealmModal({ mode, userDisplayName, locale, onClose, onDone }: R
     setError(null);
     setUploadingMedia(kind);
     try {
-      const { url, dominantColor } = await uploadImageFile(file);
+      const { url, dominantColor } = await uploadImageFile(file, kind);
       if (kind === 'icon') {
         setIconUrl(url);
         setIconColor(dominantColor);
@@ -843,7 +843,7 @@ export function ServerSettingsModal({
     setUploadError(null);
     setUploadingMedia(kind);
     try {
-      const { url, dominantColor } = await uploadImageFile(file);
+      const { url, dominantColor } = await uploadImageFile(file, kind);
       if (kind === 'icon') {
         setIconUrl(url);
         setIconColor(dominantColor);
@@ -1526,7 +1526,7 @@ export function SettingsModal({
     setUploadError(null);
     setUploading(kind);
     try {
-      const { url, dominantColor } = await uploadImageFile(file);
+      const { url, dominantColor } = await uploadImageFile(file, kind);
       if (kind === 'avatar') {
         setAvatarUrl(url);
       } else {
@@ -1543,6 +1543,7 @@ export function SettingsModal({
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setUploadError(null);
     try {
       soundEngine.setConfig(soundPack, volume);
       const res = await api.updateProfile({
@@ -1556,6 +1557,8 @@ export function SettingsModal({
       });
       onUserUpdated(res.user);
       onClose();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to save changes.');
     } finally {
       setSaving(false);
     }

@@ -141,7 +141,7 @@ export function ChatView({
     setUploadError(null);
     setUploadingPhoto(true);
     try {
-      const { url } = await uploadImageFile(file);
+      const { url } = await uploadImageFile(file, 'chat');
       setPendingAttachmentUrl(url);
       composerInputRef.current?.focus();
     } catch (err) {
@@ -193,15 +193,21 @@ export function ChatView({
     const replyId = replyTo?.id ?? null;
     setReplyTo(null);
     soundEngine.playMessageSend();
-    await api.sendMessage({
-      scopeType,
-      scopeId,
-      realmId: realm?.id,
-      content,
-      attachmentUrl,
-      replyToId: replyId,
-      replyPreview: replySnapshot,
-    });
+    try {
+      await api.sendMessage({
+        scopeType,
+        scopeId,
+        realmId: realm?.id,
+        content,
+        attachmentUrl,
+        replyToId: replyId,
+        replyPreview: replySnapshot,
+      });
+    } catch (err) {
+      setComposer(content);
+      setPendingAttachmentUrl(attachmentUrl);
+      setUploadError(err instanceof Error ? err.message : 'Failed to send message.');
+    }
   };
 
   const handleSaveEdit = async (e: FormEvent) => {

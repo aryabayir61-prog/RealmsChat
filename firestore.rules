@@ -39,10 +39,15 @@ service cloud.firestore {
       return val == null || (
         val is string &&
         val.size() >= 1 &&
-        val.size() <= 1024 &&
         (
-          val.matches('^https://(firebasestorage|storage)\\.googleapis\\.com/[^\\s]+$') ||
-          val.matches('^/api/uploads/[a-f0-9\\-]{36}\\.(png|jpg|webp|gif)$')
+          (val.size() <= 2048 && (
+            val.matches('^https://(firebasestorage|storage)\\.googleapis\\.com/[^\\s]+$') ||
+            val.matches('^/api/uploads/[a-f0-9\\-]{36}\\.(png|jpg|webp|gif)$') ||
+            val.matches('^https?://[^\\s]+$')
+          )) ||
+          (val.size() <= 150000 && (
+            val.matches('^data:image/(webp|jpeg|jpg|png|gif);base64,[A-Za-z0-9+/=]+$')
+          ))
         )
       );
     }

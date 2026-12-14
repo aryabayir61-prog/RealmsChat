@@ -1,5 +1,4 @@
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { auth, storage } from '../firebase';
+
 
 const MAX_RAW_BYTES = 4 * 1024 * 1024;
 
@@ -22,7 +21,10 @@ function extForMime(mime: string): string {
   return 'webp';
 }
 
-export function readAndOptimizeImage(file: File): Promise<string> {
+export function readAndOptimizeImage(
+  file: File,
+  kind?: 'avatar' | 'banner' | 'chat' | 'icon'
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('Please select a PNG, JPEG, WEBP, or GIF image.'));
@@ -33,11 +35,8 @@ export function readAndOptimizeImage(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.onload = () => {
       const rawUrl = String(reader.result ?? '');
-      if (file.type === 'image/gif') {
-        if (file.size > MAX_RAW_BYTES) {
-          reject(new Error('GIF size cannot exceed 4 MB.'));
-          return;
-        }
+      // If it's a small GIF (< 120 KB), preserve animation
+      if (file.type === 'image/gif' && file.size <= 120 * 1024) {
         resolve(rawUrl);
         return;
       }
@@ -45,23 +44,27 @@ export function readAndOptimizeImage(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
-        const maxDim = 1280;
-        let { width, height } = img;
-        if (width <= maxDim && height <= maxDim && file.size <= 1.5 * 1024 * 1024) {
-          if (
-            file.type === 'image/png' ||
-            file.type === 'image/jpeg' ||
-            file.type === 'image/webp'
-          ) {
-            resolve(rawUrl);
-            return;
-          }
+        let maxDim = 720;
+        let quality = 0.72;
+
+        if (kind === 'avatar' || kind === 'icon') {
+          maxDim = 192;
+          quality = 0.78;
+        } else if (kind === 'banner') {
+          maxDim = 720;
+          quality = 0.72;
+        } else {
+          maxDim = 760;
+          quality = 0.72;
         }
+
+        let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           const ratio = Math.min(maxDim / width, maxDim / height);
           width = Math.max(1, Math.round(width * ratio));
           height = Math.max(1, Math.round(height * ratio));
         }
+
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -70,12 +73,15 @@ export function readAndOptimizeImage(file: File): Promise<string> {
           resolve(rawUrl);
           return;
         }
+
         ctx.drawImage(img, 0, 0, width, height);
-        const out = canvas.toDataURL('image/webp', 0.88);
-        if (out.startsWith('data:image/webp')) {
+        const out = canvas.toDataURL('image/webp', quality);
+        if (out.startsWith('data:image/webp') && out.length <= 140000) {
           resolve(out);
         } else {
-          resolve(canvas.toDataURL('image/jpeg', 0.88));
+          // If webp not supported or still too large, compress slightly more with jpeg
+          const fallback = canvas.toDataURL('image/jpeg', 0.65);
+          resolve(fallback);
         }
       };
       img.src = rawUrl;
@@ -84,41 +90,13 @@ export function readAndOptimizeImage(file: File): Promise<string> {
   });
 }
 
-async function uploadToFirebaseStorage(blob: Blob): Promise<string> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) {
-    throw new Error('Authentication required for upload.');
-  }
-  const ext = extForMime(blob.type);
-  const fileName = `${crypto.randomUUID()}.${ext}`;
-  const storageRef = ref(storage, `uploads/${uid}/${fileName}`);
-  await uploadBytes(storageRef, blob, { contentType: blob.type });
-  return getDownloadURL(storageRef);
-}
 
-async function uploadToDevFallback(dataUrl: string): Promise<string> {
-  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Requested-With': 'Realms',
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  const res = await fetch('/api/uploads', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ dataUrl }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || typeof data?.url !== 'string') {
-    throw new Error('Firebase Storage is not enabled yet. Enable Storage in Firebase Console to upload images.');
-  }
-  return data.url;
-}
 
-export async function uploadImageFile(file: File): Promise<{ url: string; dominantColor: string }> {
-  const dataUrl = await readAndOptimizeImage(file);
+export async function uploadImageFile(
+  file: File,
+  kind?: 'avatar' | 'banner' | 'chat' | 'icon'
+): Promise<{ url: string; dominantColor: string }> {
+  const dataUrl = await readAndOptimizeImage(file, kind);
   const dominantColor = await extractDominantColor(dataUrl);
   return { url: dataUrl, dominantColor };
 }

@@ -81,15 +81,14 @@ export function isValidHexColor(raw: string): boolean {
 }
 
 export function isValidUploadUrl(raw: string): boolean {
+  if (typeof raw !== 'string' || !raw) return false;
   if (raw.startsWith('data:image/')) {
-    return true;
+    return raw.length <= 150000;
   }
   if (/^\/api\/uploads\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/i.test(raw)) {
     return true;
   }
-  return /^https:\/\/(?:firebasestorage\.googleapis\.com|storage\.googleapis\.com)\/[^\s]{8,1000}$/i.test(
-    raw
-  );
+  return /^https?:\/\/[^\s]{4,2048}$/i.test(raw);
 }
 
 export function validateRealmName(raw: string): { ok: true; name: string } | { ok: false; error: string } {
