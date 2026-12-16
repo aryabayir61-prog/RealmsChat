@@ -134,3 +134,37 @@ export type WsServerEvent =
   | { type: 'friend:sync' }
   | { type: 'dm:sync'; dmId?: string }
   | { type: 'realm:sync'; realmId?: string };
+
+export type WhatsNewChapterId = 'scene_1' | 'scene_2' | 'scene_3' | 'scene_4' | 'scene_5';
+
+export interface WhatsNewClip {
+  id: WhatsNewChapterId;
+  order: number;
+  titleTr: string;
+  titleEn: string;
+  summaryTr: string;
+  summaryEn: string;
+  highlightsTr: string[];
+  highlightsEn: string[];
+  narrationTr: string;
+  narrationEn: string;
+  voice: string;
+  mimeType: string;
+  audioBase64?: string;
+  fallbackAudioUrl: string;
+  durationSec: number;
+}
+
+export interface WhatsNewRelease {
+  id: string;
+  titleTr: string;
+  titleEn: string;
+  subtitleTr: string;
+  subtitleEn: string;
+  publishedLabelTr: string;
+  publishedLabelEn: string;
+  voice: string;
+  chapters: WhatsNewClip[];
+  updatedAt: number;
+}
+

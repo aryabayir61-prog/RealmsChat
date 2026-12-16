@@ -25,6 +25,7 @@ import { UserDock } from './components/UserDock';
 import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
 import { TransparentLogo } from './components/TransparentLogo';
+import { WhatsNewPage } from './components/WhatsNewPage';
 import {
   CategoryModal,
   CreateChannelModal,
@@ -85,6 +86,7 @@ class RealmsErrorBoundary extends Component<{ children: ReactNode }, ErrorBounda
 }
 
 export default function App() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [locale, setLocale] = useState<LocaleCode>('tr');
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
@@ -148,6 +150,24 @@ export default function App() {
     if (saved && activeRealm.channels.some((c) => c.id === saved)) return saved;
     return activeRealm.channels[0]?.id ?? null;
   }, [activeRealm, activeChannelByRealm]);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateTo = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+  }, []);
+
+  const isWhatsNewRoute = useMemo(
+    () => pathname.toLowerCase().replace(/\/+$/, '') === '/whatsnew',
+    [pathname]
+  );
 
   const currentScope = useMemo<{
     scopeType: 'channel' | 'dm';
@@ -475,6 +495,22 @@ export default function App() {
     [activeRealm, activeChannelId]
   );
 
+  if (isWhatsNewRoute) {
+    return (
+      <RealmsErrorBoundary>
+        <MotionConfig reducedMotion="user">
+          <WhatsNewPage
+            locale={locale}
+            fbUser={fbUser}
+            isSignedIn={Boolean(user)}
+            onToggleLocale={() => setLocale((l) => (l === 'tr' ? 'en' : 'tr'))}
+            onNavigateHome={() => navigateTo('/')}
+          />
+        </MotionConfig>
+      </RealmsErrorBoundary>
+    );
+  }
+
   if (!authReady) {
     return (
       <div className="dc-bg-base h-full w-full flex items-center justify-center">
@@ -495,6 +531,7 @@ export default function App() {
             locale={locale}
             pendingProfileSetup={needsProfileSetup}
             onToggleLocale={() => setLocale((l) => (l === 'tr' ? 'en' : 'tr'))}
+            onOpenWhatsNew={() => navigateTo('/whatsnew')}
             onAuthenticated={async (authedUser) => {
               soundEngine.setConfig(authedUser.soundPack);
               setNeedsProfileSetup(null);
@@ -648,7 +685,7 @@ export default function App() {
               )}
 
               {/* Main Viewport */}
-              <main className="flex-1 flex flex-col min-w-0 h-full dc-bg-chat">
+              <main className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden dc-bg-chat">
                 {activeView === 'home' ? (
                   activeDm ? (
                     <ChatView

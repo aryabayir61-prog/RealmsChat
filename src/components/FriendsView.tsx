@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import {
   Ban,
@@ -19,6 +19,8 @@ import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 import { Avatar } from './Avatar';
 
+type FriendsTab = 'online' | 'all' | 'pending' | 'blocked' | 'add';
+
 interface FriendsViewProps {
   locale: LocaleCode;
   friends: FriendRelation[];
@@ -26,9 +28,12 @@ interface FriendsViewProps {
   onStartDmWithUser: (userId: string) => Promise<void>;
   onOpenCreateGroup: () => void;
   onOpenDiscover: () => void;
+  previewMode?: boolean;
+  previewTab?: FriendsTab;
+  previewHandleInput?: string;
+  previewNoteInput?: string;
+  previewFeedback?: { kind: 'ok' | 'err'; text: string } | null;
 }
-
-type FriendsTab = 'online' | 'all' | 'pending' | 'blocked' | 'add';
 
 export function FriendsView({
   locale,
@@ -37,12 +42,19 @@ export function FriendsView({
   onStartDmWithUser,
   onOpenCreateGroup,
   onOpenDiscover,
+  previewMode = false,
+  previewTab,
+  previewHandleInput,
+  previewNoteInput,
+  previewFeedback,
 }: FriendsViewProps) {
-  const [tab, setTab] = useState<FriendsTab>('add');
+  const [tab, setTab] = useState<FriendsTab>(previewTab ?? 'add');
   const [search, setSearch] = useState('');
-  const [handleInput, setHandleInput] = useState('');
-  const [noteInput, setNoteInput] = useState('');
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [handleInput, setHandleInput] = useState(previewHandleInput ?? '');
+  const [noteInput, setNoteInput] = useState(previewNoteInput ?? '');
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    previewFeedback ?? null
+  );
   const [listFeedback, setListFeedback] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -50,6 +62,26 @@ export function FriendsView({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [busyRelId, setBusyRelId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewTab !== undefined) setTab(previewTab);
+  }, [previewMode, previewTab]);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewHandleInput !== undefined) setHandleInput(previewHandleInput);
+  }, [previewMode, previewHandleInput]);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewNoteInput !== undefined) setNoteInput(previewNoteInput);
+  }, [previewMode, previewNoteInput]);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewFeedback !== undefined) setFeedback(previewFeedback);
+  }, [previewMode, previewFeedback]);
 
   const onlineFriends = useMemo(
     () => friends.filter((f) => f.state === 'accepted' && f.user.effectiveStatus !== 'offline'),

@@ -31,6 +31,8 @@ interface RealmSidebarProps {
   onOpenServerSettings: () => void;
   onToggleMembersPanel: () => void;
   onLeaveRealm: () => void;
+  previewMenuOpen?: boolean;
+  previewHighlightItem?: 'settings' | 'createChannel' | 'createCategory' | null;
 }
 
 export function RealmSidebar({
@@ -45,11 +47,19 @@ export function RealmSidebar({
   onOpenServerSettings,
   onToggleMembersPanel,
   onLeaveRealm,
+  previewMenuOpen,
+  previewHighlightItem = null,
 }: RealmSidebarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(Boolean(previewMenuOpen));
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (previewMenuOpen !== undefined) {
+      setMenuOpen(previewMenuOpen);
+    }
+  }, [previewMenuOpen]);
 
   const canManageChannels = hasRealmPermission(realm, user.id, 'manageChannels');
   const canOpenSettings =
@@ -209,7 +219,11 @@ export function RealmSidebar({
                     setMenuOpen(false);
                     onOpenServerSettings();
                   }}
-                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium transition ${
+                    previewHighlightItem === 'settings'
+                      ? 'bg-[#5865F2] text-white'
+                      : 'text-[#DBDEE1] hover:bg-[#27272D]'
+                  }`}
                 >
                   <span>{t(locale, 'serverSettings')}</span>
                   <Settings className="w-3.5 h-3.5" />
@@ -223,7 +237,11 @@ export function RealmSidebar({
                       setMenuOpen(false);
                       onOpenCreateChannel();
                     }}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium transition ${
+                      previewHighlightItem === 'createChannel'
+                        ? 'bg-[#5865F2] text-white'
+                        : 'text-[#DBDEE1] hover:bg-[#27272D]'
+                    }`}
                   >
                     <span>{t(locale, 'createChannel')}</span>
                     <Plus className="w-3.5 h-3.5" />
@@ -234,7 +252,11 @@ export function RealmSidebar({
                       setMenuOpen(false);
                       onOpenCreateChannel({ newCategoryMode: true });
                     }}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium transition ${
+                      previewHighlightItem === 'createCategory'
+                        ? 'bg-[#5865F2] text-white'
+                        : 'text-[#DBDEE1] hover:bg-[#27272D]'
+                    }`}
                   >
                     <span>{t(locale, 'createCategory')}</span>
                     <FolderPlus className="w-3.5 h-3.5" />

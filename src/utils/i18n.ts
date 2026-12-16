@@ -171,6 +171,13 @@ const translations = {
     kickMember: 'Çıkar',
     kickMemberConfirm: '{name} kullanıcısını sunucudan çıkarmak istiyor musun?',
     searchMembersPlaceholder: 'Üye ara...',
+    whatsNew: 'Yenilikler',
+    backToRealms: "Realms'e Dön",
+    watchInVideo: 'Videoda İzle',
+    jumpToBottom: 'En Aşağı İn',
+    newMessagesBelow: '{count} yeni mesaj',
+    loadOlderMessages: 'Daha eski mesajları yükle',
+    loadingOlderMessages: 'Eski mesajlar yükleniyor...',
   },
   en: {
     signIn: 'Sign In',
@@ -342,6 +349,13 @@ const translations = {
     kickMember: 'Kick',
     kickMemberConfirm: 'Remove {name} from this server?',
     searchMembersPlaceholder: 'Search members...',
+    whatsNew: "What's New",
+    backToRealms: 'Back to Realms',
+    watchInVideo: 'Watch in Video',
+    jumpToBottom: 'Jump to Present',
+    newMessagesBelow: '{count} new messages',
+    loadOlderMessages: 'Load older messages',
+    loadingOlderMessages: 'Loading older messages...',
   },
 } as const;
 

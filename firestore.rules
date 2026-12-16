@@ -276,6 +276,63 @@ service cloud.firestore {
         data.expiresAt is number;
     }
 
+    function isWhatsNewAdmin() {
+      return isVerified() && request.auth.token.email == 'aryabayir61@gmail.com';
+    }
+
+    function isValidWhatsNewRelease(data, releaseId) {
+      return data.keys().hasAll([
+          'id', 'titleTr', 'titleEn', 'subtitleTr', 'subtitleEn',
+          'publishedLabelTr', 'publishedLabelEn', 'voice', 'chapterCount', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'titleTr', 'titleEn', 'subtitleTr', 'subtitleEn',
+          'publishedLabelTr', 'publishedLabelEn', 'voice', 'chapterCount', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == releaseId &&
+        data.titleTr is string && data.titleTr.size() >= 1 && data.titleTr.size() <= 120 &&
+        data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120 &&
+        data.subtitleTr is string && data.subtitleTr.size() >= 1 && data.subtitleTr.size() <= 400 &&
+        data.subtitleEn is string && data.subtitleEn.size() >= 1 && data.subtitleEn.size() <= 400 &&
+        data.publishedLabelTr is string && data.publishedLabelTr.size() >= 1 && data.publishedLabelTr.size() <= 120 &&
+        data.publishedLabelEn is string && data.publishedLabelEn.size() >= 1 && data.publishedLabelEn.size() <= 120 &&
+        data.voice in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'] &&
+        data.chapterCount is number && data.chapterCount >= 1 && data.chapterCount <= 10 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsNewClip(data, clipId) {
+      return data.keys().hasAll([
+          'id', 'order', 'titleTr', 'titleEn', 'summaryTr', 'summaryEn',
+          'highlightsTr', 'highlightsEn', 'narrationTr', 'narrationEn',
+          'voice', 'mimeType', 'audioBase64', 'fallbackAudioUrl', 'durationSec', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'order', 'titleTr', 'titleEn', 'summaryTr', 'summaryEn',
+          'highlightsTr', 'highlightsEn', 'narrationTr', 'narrationEn',
+          'voice', 'mimeType', 'audioBase64', 'fallbackAudioUrl', 'durationSec', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == clipId &&
+        data.id in ['scene_1', 'scene_2', 'scene_3', 'scene_4', 'scene_5'] &&
+        data.order is number && data.order >= 1 && data.order <= 10 &&
+        data.titleTr is string && data.titleTr.size() >= 1 && data.titleTr.size() <= 120 &&
+        data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120 &&
+        data.summaryTr is string && data.summaryTr.size() >= 1 && data.summaryTr.size() <= 1200 &&
+        data.summaryEn is string && data.summaryEn.size() >= 1 && data.summaryEn.size() <= 1200 &&
+        data.highlightsTr is list && data.highlightsTr.size() >= 1 && data.highlightsTr.size() <= 6 &&
+        data.highlightsTr[0] is string &&
+        data.highlightsEn is list && data.highlightsEn.size() >= 1 && data.highlightsEn.size() <= 6 &&
+        data.highlightsEn[0] is string &&
+        data.narrationTr is string && data.narrationTr.size() >= 1 && data.narrationTr.size() <= 500 &&
+        data.narrationEn is string && data.narrationEn.size() >= 1 && data.narrationEn.size() <= 500 &&
+        data.voice in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'] &&
+        data.mimeType in ['audio/wav', 'audio/mpeg'] &&
+        data.audioBase64 is string && data.audioBase64.size() <= 900000 &&
+        data.fallbackAudioUrl is string && data.fallbackAudioUrl.size() >= 1 && data.fallbackAudioUrl.size() <= 240 &&
+        data.durationSec is number && data.durationSec > 0 && data.durationSec <= 60 &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Relational Master Gates (Pillar 1) ---
     function isDmMember(dmId) {
       return exists(/databases/$(database)/documents/dms/$(dmId)) &&
@@ -715,6 +772,27 @@ service cloud.firestore {
             isRealmMember(realmId) &&
             (existing().authorId == request.auth.uid || hasRealmPermission(realmId, 'manageMessages'));
         }
+      }
+    }
+
+    // --- Public What's New Showcase & Gemini TTS Audio Clips (Admin Write Only) ---
+    match /whatsnew/{releaseId} {
+      allow get: if isValidId(releaseId);
+      allow list: if false;
+      allow create, update: if isWhatsNewAdmin() &&
+        isValidId(releaseId) &&
+        isValidWhatsNewRelease(incoming(), releaseId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isWhatsNewAdmin() && isValidId(releaseId);
+
+      match /clips/{clipId} {
+        allow get, list: if isValidId(releaseId);
+        allow create, update: if isWhatsNewAdmin() &&
+          isValidId(releaseId) &&
+          isValidId(clipId) &&
+          isValidWhatsNewClip(incoming(), clipId) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isWhatsNewAdmin() && isValidId(releaseId) && isValidId(clipId);
       }
     }
   }

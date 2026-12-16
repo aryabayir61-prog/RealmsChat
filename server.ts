@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   canAccessScope,
@@ -50,9 +51,48 @@ import {
   validateRegistrationInput,
 } from './src/shared/validation';
 
+interface FirebaseTokenClaims {
+  uid: string;
+  email?: string;
+  emailVerified?: boolean;
+}
+
 interface AuthedRequest extends Request {
   userId?: string;
   sessionToken?: string;
+  firebaseClaims?: FirebaseTokenClaims;
+}
+
+const WHATSNEW_ADMIN_EMAIL = 'aryabayir61@gmail.com';
+const WHATSNEW_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const WHATSNEW_LANGS = new Set(['tr-TR', 'en-US']);
+
+function getGeminiAudioClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function getWavDurationSec(buf: Buffer): number {
+  if (buf.length < 44 || buf.subarray(0, 4).toString('ascii') !== 'RIFF') {
+    return 6;
+  }
+  const byteRate = buf.readUInt32LE(28);
+  if (!byteRate) return 6;
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const id = buf.subarray(offset, offset + 4).toString('ascii');
+    const size = buf.readUInt32LE(offset + 4);
+    if (id === 'data') {
+      return Number((size / byteRate).toFixed(2));
+    }
+    offset += 8 + size + (size % 2);
+  }
+  return Number(((buf.length - 44) / byteRate).toFixed(2));
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -138,7 +178,7 @@ async function getGoogleSecureTokenCerts(): Promise<Record<string, string>> {
   return certs;
 }
 
-async function verifyFirebaseIdToken(token: string): Promise<string | null> {
+async function verifyFirebaseIdTokenClaims(token: string): Promise<FirebaseTokenClaims | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const projectId = getFirebaseProjectId();
@@ -165,13 +205,19 @@ async function verifyFirebaseIdToken(token: string): Promise<string | null> {
       iss?: string;
       exp?: number;
       sub?: string;
+      email?: string;
+      email_verified?: boolean;
     };
     const nowSec = Math.floor(Date.now() / 1000);
     if (payload.aud !== projectId) return null;
     if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
     if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
-    return payload.sub;
+    return {
+      uid: payload.sub,
+      email: typeof payload.email === 'string' ? payload.email : undefined,
+      emailVerified: Boolean(payload.email_verified),
+    };
   } catch {
     return null;
   }
@@ -217,8 +263,13 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
 
   let userId = getSessionUserId(token);
+  let firebaseClaims: FirebaseTokenClaims | undefined;
   if (!userId && !fromCookie && token.includes('.')) {
-    userId = await verifyFirebaseIdToken(token);
+    const verified = await verifyFirebaseIdTokenClaims(token);
+    if (verified) {
+      userId = verified.uid;
+      firebaseClaims = verified;
+    }
   }
   if (!userId) {
     res.status(401).json({ error: 'Session expired or invalid.' });
@@ -226,6 +277,9 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
   req.userId = userId;
   req.sessionToken = token;
+  if (firebaseClaims) {
+    req.firebaseClaims = firebaseClaims;
+  }
   next();
 }
 
@@ -256,6 +310,75 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
     next();
+  });
+
+  // Gemini TTS endpoint for What's New voiceover generation (verified admin only)
+  app.post('/api/whatsnew/tts', requireAuth, async (req: AuthedRequest, res) => {
+    const email = req.firebaseClaims?.email?.toLowerCase();
+    if (!req.firebaseClaims?.emailVerified || email !== WHATSNEW_ADMIN_EMAIL) {
+      res.status(403).json({ error: 'Only the Realms maintainer can synthesize release voiceovers.' });
+      return;
+    }
+
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (text.length < 2 || text.length > 500) {
+      res.status(400).json({ error: 'Text must be between 2 and 500 characters.' });
+      return;
+    }
+
+    const rawVoice = typeof req.body?.voice === 'string' ? req.body.voice.trim() : 'Kore';
+    const voice = WHATSNEW_VOICES.has(rawVoice) ? rawVoice : 'Kore';
+    const rawLang = typeof req.body?.language === 'string' ? req.body.language.trim() : 'tr-TR';
+    const language = WHATSNEW_LANGS.has(rawLang) ? rawLang : 'tr-TR';
+
+    const audioAi = getGeminiAudioClient();
+    if (!audioAi) {
+      res.status(503).json({ error: 'Gemini TTS service is not configured on the server.' });
+      return;
+    }
+
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: text,
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language, voice }],
+        },
+      });
+      const interactionAny = interaction as unknown as {
+        output_audio?: { data?: string; mime_type?: string };
+        outputs?: { type?: string; data?: string; mime_type?: string }[];
+        steps?: { content?: { type?: string; data?: string; mime_type?: string }[] }[];
+      };
+      const audioOutput =
+        interactionAny.output_audio ??
+        interactionAny.outputs?.find((out) => out.type === 'audio') ??
+        interactionAny.steps?.[0]?.content?.find((c) => c.type === 'audio');
+      if (!audioOutput?.data) {
+        res.status(502).json({ error: 'Gemini TTS returned no audio data.' });
+        return;
+      }
+
+      const audioBase64 = audioOutput.data.replace(/\s+/g, '');
+      const mimeType = audioOutput.mime_type || 'audio/wav';
+      if (audioBase64.length > 900_000) {
+        res.status(413).json({ error: 'Synthesized clip exceeds storage limit. Shorten the script.' });
+        return;
+      }
+
+      const wavBuf = Buffer.from(audioBase64, 'base64');
+      const durationSec = getWavDurationSec(wavBuf);
+
+      res.json({
+        audioBase64,
+        mimeType,
+        durationSec,
+      });
+    } catch (err) {
+      console.error('Gemini TTS generation error:', err);
+      res.status(502).json({ error: 'Failed to synthesize voiceover audio.' });
+    }
   });
 
   // Safe image uploads endpoint (avatars, banners, server icons/banners, chat photos)

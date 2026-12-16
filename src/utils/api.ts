@@ -12,6 +12,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -34,7 +35,16 @@ import type {
   SoundPack,
   UserProfile,
   UserStatus,
+  WhatsNewChapterId,
+  WhatsNewClip,
+  WhatsNewRelease,
 } from '../shared/types';
+import {
+  DEFAULT_WHATSNEW_CHAPTERS,
+  DEFAULT_WHATSNEW_RELEASE,
+  WHATSNEW_DEFAULT_VOICE,
+  WHATSNEW_RELEASE_ID,
+} from '../shared/whatsnewData';
 import {
   computePermissionsForRoleIds,
   ROLE_COLOR_PALETTE,
@@ -2155,6 +2165,62 @@ export const api = {
     );
   },
 
+  loadOlderMessages: async (
+    scopeType: 'channel' | 'dm',
+    scopeId: string,
+    realmId: string | undefined,
+    beforeCreatedAtMs: number,
+    pageSize = 50
+  ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> => {
+    const resolvedRealmId =
+      scopeType === 'channel' ? realmId || channelToRealmMap.get(scopeId) : undefined;
+    if (scopeType === 'channel' && !resolvedRealmId) {
+      return { messages: [], hasMore: false };
+    }
+
+    const colRef =
+      scopeType === 'dm'
+        ? collection(db, 'dms', scopeId, 'messages')
+        : collection(db, 'realms', resolvedRealmId!, 'channels', scopeId, 'messages');
+
+    const path =
+      scopeType === 'dm'
+        ? `dms/${scopeId}/messages`
+        : `realms/${resolvedRealmId}/channels/${scopeId}/messages`;
+
+    const boundedLimit = Math.max(10, Math.min(100, pageSize));
+    const q = query(
+      colRef,
+      orderBy('createdAt', 'desc'),
+      startAfter(Timestamp.fromMillis(beforeCreatedAtMs)),
+      limit(boundedLimit)
+    );
+
+    let snap;
+    try {
+      snap = await getDocs(q);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+
+    const docs = snap.docs.map((d) => d.data() as Record<string, unknown>);
+    const missingAuthorIds = docs
+      .map((d) => String(d.authorId ?? ''))
+      .filter((aid) => aid && !profileCache.has(aid));
+    if (missingAuthorIds.length > 0) {
+      await fetchPublicProfiles(missingAuthorIds);
+    }
+
+    const mappedAsc = docs
+      .map((d) => mapMessageDoc(d, scopeType, scopeId, resolvedRealmId))
+      .reverse();
+
+    return {
+      messages: mappedAsc,
+      hasMore: docs.length >= boundedLimit,
+    };
+  },
+
   emitTyping: async (
     scopeType: 'channel' | 'dm',
     scopeId: string,
@@ -2452,4 +2518,318 @@ export const api = {
       handleFirestoreError(error, OperationType.UPDATE, msgRef.path);
     }
   },
+
+  getWhatsNewShowcase: async (): Promise<{
+    release: WhatsNewRelease;
+    fromDatabase: boolean;
+  }> => {
+    const releaseId = WHATSNEW_RELEASE_ID;
+    try {
+      const [relSnap, clipsSnap] = await Promise.all([
+        getDoc(doc(db, 'whatsnew', releaseId)),
+        getDocs(query(collection(db, 'whatsnew', releaseId, 'clips'), orderBy('order', 'asc'), limit(10))),
+      ]);
+      if (!relSnap.exists() || clipsSnap.empty) {
+        return { release: DEFAULT_WHATSNEW_RELEASE, fromDatabase: false };
+      }
+      const r = relSnap.data() as Record<string, unknown>;
+      const clipById = new Map<string, WhatsNewClip>();
+      for (const d of clipsSnap.docs) {
+        const c = d.data() as Record<string, unknown>;
+        const id = String(c.id ?? d.id) as WhatsNewChapterId;
+        const fallback =
+          DEFAULT_WHATSNEW_CHAPTERS.find((def) => def.id === id) ?? DEFAULT_WHATSNEW_CHAPTERS[0];
+        clipById.set(id, {
+          id,
+          order: typeof c.order === 'number' ? c.order : fallback.order,
+          titleTr: typeof c.titleTr === 'string' ? c.titleTr : fallback.titleTr,
+          titleEn: typeof c.titleEn === 'string' ? c.titleEn : fallback.titleEn,
+          summaryTr: typeof c.summaryTr === 'string' ? c.summaryTr : fallback.summaryTr,
+          summaryEn: typeof c.summaryEn === 'string' ? c.summaryEn : fallback.summaryEn,
+          highlightsTr: Array.isArray(c.highlightsTr)
+            ? c.highlightsTr.map(String)
+            : fallback.highlightsTr,
+          highlightsEn: Array.isArray(c.highlightsEn)
+            ? c.highlightsEn.map(String)
+            : fallback.highlightsEn,
+          narrationTr: typeof c.narrationTr === 'string' ? c.narrationTr : fallback.narrationTr,
+          narrationEn: typeof c.narrationEn === 'string' ? c.narrationEn : fallback.narrationEn,
+          voice: typeof c.voice === 'string' ? c.voice : fallback.voice,
+          mimeType: typeof c.mimeType === 'string' ? c.mimeType : fallback.mimeType,
+          audioBase64:
+            typeof c.audioBase64 === 'string' && c.audioBase64.length > 0
+              ? c.audioBase64
+              : undefined,
+          fallbackAudioUrl:
+            typeof c.fallbackAudioUrl === 'string'
+              ? c.fallbackAudioUrl
+              : fallback.fallbackAudioUrl,
+          durationSec:
+            typeof c.durationSec === 'number' && c.durationSec > 0
+              ? c.durationSec
+              : fallback.durationSec,
+        });
+      }
+      const chapters = DEFAULT_WHATSNEW_CHAPTERS.map(
+        (def) => clipById.get(def.id) ?? def
+      ).sort((a, b) => a.order - b.order);
+
+      return {
+        fromDatabase: true,
+        release: {
+          id: releaseId,
+          titleTr:
+            typeof r.titleTr === 'string' ? r.titleTr : DEFAULT_WHATSNEW_RELEASE.titleTr,
+          titleEn:
+            typeof r.titleEn === 'string' ? r.titleEn : DEFAULT_WHATSNEW_RELEASE.titleEn,
+          subtitleTr:
+            typeof r.subtitleTr === 'string' ? r.subtitleTr : DEFAULT_WHATSNEW_RELEASE.subtitleTr,
+          subtitleEn:
+            typeof r.subtitleEn === 'string' ? r.subtitleEn : DEFAULT_WHATSNEW_RELEASE.subtitleEn,
+          publishedLabelTr:
+            typeof r.publishedLabelTr === 'string'
+              ? r.publishedLabelTr
+              : DEFAULT_WHATSNEW_RELEASE.publishedLabelTr,
+          publishedLabelEn:
+            typeof r.publishedLabelEn === 'string'
+              ? r.publishedLabelEn
+              : DEFAULT_WHATSNEW_RELEASE.publishedLabelEn,
+          voice: typeof r.voice === 'string' ? r.voice : WHATSNEW_DEFAULT_VOICE,
+          chapters,
+          updatedAt: toMillis(r.updatedAt),
+        },
+      };
+    } catch {
+      return { release: DEFAULT_WHATSNEW_RELEASE, fromDatabase: false };
+    }
+  },
+
+  subscribeWhatsNewShowcase: (
+    onData: (payload: { release: WhatsNewRelease; fromDatabase: boolean }) => void
+  ): Unsubscribe => {
+    const releaseId = WHATSNEW_RELEASE_ID;
+    let relData: Record<string, unknown> | null = null;
+    let clipDocs: Record<string, unknown>[] = [];
+
+    const emit = () => {
+      if (!relData || clipDocs.length === 0) {
+        onData({ release: DEFAULT_WHATSNEW_RELEASE, fromDatabase: false });
+        return;
+      }
+      const clipById = new Map<string, WhatsNewClip>();
+      for (const c of clipDocs) {
+        const id = String(c.id ?? '') as WhatsNewChapterId;
+        const fallback =
+          DEFAULT_WHATSNEW_CHAPTERS.find((def) => def.id === id) ?? DEFAULT_WHATSNEW_CHAPTERS[0];
+        clipById.set(id, {
+          id,
+          order: typeof c.order === 'number' ? c.order : fallback.order,
+          titleTr: typeof c.titleTr === 'string' ? c.titleTr : fallback.titleTr,
+          titleEn: typeof c.titleEn === 'string' ? c.titleEn : fallback.titleEn,
+          summaryTr: typeof c.summaryTr === 'string' ? c.summaryTr : fallback.summaryTr,
+          summaryEn: typeof c.summaryEn === 'string' ? c.summaryEn : fallback.summaryEn,
+          highlightsTr: Array.isArray(c.highlightsTr)
+            ? c.highlightsTr.map(String)
+            : fallback.highlightsTr,
+          highlightsEn: Array.isArray(c.highlightsEn)
+            ? c.highlightsEn.map(String)
+            : fallback.highlightsEn,
+          narrationTr: typeof c.narrationTr === 'string' ? c.narrationTr : fallback.narrationTr,
+          narrationEn: typeof c.narrationEn === 'string' ? c.narrationEn : fallback.narrationEn,
+          voice: typeof c.voice === 'string' ? c.voice : fallback.voice,
+          mimeType: typeof c.mimeType === 'string' ? c.mimeType : fallback.mimeType,
+          audioBase64:
+            typeof c.audioBase64 === 'string' && c.audioBase64.length > 0
+              ? c.audioBase64
+              : undefined,
+          fallbackAudioUrl:
+            typeof c.fallbackAudioUrl === 'string'
+              ? c.fallbackAudioUrl
+              : fallback.fallbackAudioUrl,
+          durationSec:
+            typeof c.durationSec === 'number' && c.durationSec > 0
+              ? c.durationSec
+              : fallback.durationSec,
+        });
+      }
+      const chapters = DEFAULT_WHATSNEW_CHAPTERS.map(
+        (def) => clipById.get(def.id) ?? def
+      ).sort((a, b) => a.order - b.order);
+
+      onData({
+        fromDatabase: true,
+        release: {
+          id: releaseId,
+          titleTr:
+            typeof relData.titleTr === 'string'
+              ? relData.titleTr
+              : DEFAULT_WHATSNEW_RELEASE.titleTr,
+          titleEn:
+            typeof relData.titleEn === 'string'
+              ? relData.titleEn
+              : DEFAULT_WHATSNEW_RELEASE.titleEn,
+          subtitleTr:
+            typeof relData.subtitleTr === 'string'
+              ? relData.subtitleTr
+              : DEFAULT_WHATSNEW_RELEASE.subtitleTr,
+          subtitleEn:
+            typeof relData.subtitleEn === 'string'
+              ? relData.subtitleEn
+              : DEFAULT_WHATSNEW_RELEASE.subtitleEn,
+          publishedLabelTr:
+            typeof relData.publishedLabelTr === 'string'
+              ? relData.publishedLabelTr
+              : DEFAULT_WHATSNEW_RELEASE.publishedLabelTr,
+          publishedLabelEn:
+            typeof relData.publishedLabelEn === 'string'
+              ? relData.publishedLabelEn
+              : DEFAULT_WHATSNEW_RELEASE.publishedLabelEn,
+          voice: typeof relData.voice === 'string' ? relData.voice : WHATSNEW_DEFAULT_VOICE,
+          chapters,
+          updatedAt: toMillis(relData.updatedAt),
+        },
+      });
+    };
+
+    const unsubRel = onSnapshot(
+      doc(db, 'whatsnew', releaseId),
+      (snap) => {
+        relData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        emit();
+      },
+      () => {
+        // Fallback silently to bundled Gemini TTS release if offline
+      }
+    );
+
+    const unsubClips = onSnapshot(
+      query(collection(db, 'whatsnew', releaseId, 'clips'), orderBy('order', 'asc'), limit(10)),
+      (snap) => {
+        clipDocs = snap.docs.map((d) => d.data() as Record<string, unknown>);
+        emit();
+      },
+      () => {
+        // Fallback silently
+      }
+    );
+
+    return () => {
+      unsubRel();
+      unsubClips();
+    };
+  },
+
+  generateWhatsNewVoiceClip: async (payload: {
+    text: string;
+    voice?: string;
+    language?: 'tr-TR' | 'en-US';
+  }): Promise<{ audioBase64: string; mimeType: string; durationSec: number }> => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      throw new Error('Authentication required.');
+    }
+    const idToken = await fbUser.getIdToken();
+    const res = await fetch('/api/whatsnew/tts', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as {
+      error?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+    };
+    if (!res.ok || !data.audioBase64) {
+      throw new Error(data.error || 'Gemini TTS failed.');
+    }
+    return {
+      audioBase64: data.audioBase64,
+      mimeType: data.mimeType || 'audio/wav',
+      durationSec: typeof data.durationSec === 'number' ? data.durationSec : 8,
+    };
+  },
+
+  saveWhatsNewShowcase: async (release: WhatsNewRelease): Promise<WhatsNewRelease> => {
+    requireUid();
+    const releaseId = WHATSNEW_RELEASE_ID;
+
+    const toBase64 = (buf: ArrayBuffer): string => {
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    };
+
+    const hydratedChapters: WhatsNewClip[] = await Promise.all(
+      release.chapters.map(async (ch) => {
+        let audioBase64 = ch.audioBase64 || '';
+        if (!audioBase64 && ch.fallbackAudioUrl) {
+          const resp = await fetch(ch.fallbackAudioUrl);
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            audioBase64 = toBase64(buf);
+          }
+        }
+        return {
+          ...ch,
+          audioBase64,
+        };
+      })
+    );
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'whatsnew', releaseId), {
+      id: releaseId,
+      titleTr: release.titleTr.slice(0, 120),
+      titleEn: release.titleEn.slice(0, 120),
+      subtitleTr: release.subtitleTr.slice(0, 400),
+      subtitleEn: release.subtitleEn.slice(0, 400),
+      publishedLabelTr: release.publishedLabelTr.slice(0, 120),
+      publishedLabelEn: release.publishedLabelEn.slice(0, 120),
+      voice: release.voice || WHATSNEW_DEFAULT_VOICE,
+      chapterCount: hydratedChapters.length,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const ch of hydratedChapters) {
+      batch.set(doc(db, 'whatsnew', releaseId, 'clips', ch.id), {
+        id: ch.id,
+        order: ch.order,
+        titleTr: ch.titleTr.slice(0, 120),
+        titleEn: ch.titleEn.slice(0, 120),
+        summaryTr: ch.summaryTr.slice(0, 1200),
+        summaryEn: ch.summaryEn.slice(0, 1200),
+        highlightsTr: ch.highlightsTr.slice(0, 6),
+        highlightsEn: ch.highlightsEn.slice(0, 6),
+        narrationTr: ch.narrationTr.slice(0, 500),
+        narrationEn: ch.narrationEn.slice(0, 500),
+        voice: ch.voice || release.voice || WHATSNEW_DEFAULT_VOICE,
+        mimeType: ch.mimeType || 'audio/wav',
+        audioBase64: (ch.audioBase64 || '').slice(0, 900_000),
+        fallbackAudioUrl: ch.fallbackAudioUrl,
+        durationSec: Math.max(1, Math.min(60, Number(ch.durationSec) || 8)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `whatsnew/${releaseId}`);
+    }
+
+    return {
+      ...release,
+      chapters: hydratedChapters,
+      updatedAt: Date.now(),
+    };
+  },
 };
+

@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDown,
   Check,
   ChevronRight,
   CornerUpLeft,
@@ -77,6 +78,8 @@ interface ChatViewProps {
   previewMode?: boolean;
   previewOpenEmojiPicker?: boolean;
   previewComposerText?: string;
+  previewDmLocked?: boolean;
+  previewAcceptHighlight?: boolean;
 }
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '👀', '🎉'];
@@ -105,6 +108,8 @@ export function ChatView({
   previewMode = false,
   previewOpenEmojiPicker,
   previewComposerText,
+  previewDmLocked = false,
+  previewAcceptHighlight = false,
 }: ChatViewProps) {
   const [composer, setComposer] = useState('');
   const [pendingAttachmentUrl, setPendingAttachmentUrl] = useState<string | null>(null);
@@ -132,15 +137,222 @@ export function ChatView({
   const [composerHeight, setComposerHeight] = useState(24);
   const [justSent, setJustSent] = useState(false);
 
+  const [olderMessages, setOlderMessages] = useState<ChatMessage[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [exhaustedOlder, setExhaustedOlder] = useState(false);
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [unseenBelowCount, setUnseenBelowCount] = useState(0);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const feedContentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
 
+  const shouldStickToBottomRef = useRef(true);
+  const prevScopeKeyRef = useRef('');
+  const prevLastMsgIdRef = useRef<string | null>(null);
+  const restoreScrollAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(
+    null
+  );
+
+  const scopeKey = `${scopeType}:${scopeId}`;
+
+  const scopedLiveMessages = useMemo(
+    () =>
+      previewMode
+        ? messages
+        : messages.filter((m) => m.scopeType === scopeType && m.scopeId === scopeId),
+    [messages, scopeType, scopeId, previewMode]
+  );
+
+  const combinedMessages = useMemo(() => {
+    if (olderMessages.length === 0) return scopedLiveMessages;
+    const seen = new Set<string>();
+    const out: ChatMessage[] = [];
+    for (const m of olderMessages) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    for (const m of scopedLiveMessages) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [olderMessages, scopedLiveMessages]);
+
+  const hasMoreOlder = !previewMode && !exhaustedOlder && scopedLiveMessages.length >= 100;
+
+  const scrollToBottomNow = useCallback((smooth = false) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  const handleJumpToBottom = useCallback(() => {
+    shouldStickToBottomRef.current = true;
+    setIsScrolledUp(false);
+    setUnseenBelowCount(0);
+    scrollToBottomNow(true);
+    window.setTimeout(() => {
+      if (shouldStickToBottomRef.current) {
+        scrollToBottomNow(false);
+      }
+    }, 240);
+  }, [scrollToBottomNow]);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el || restoreScrollAnchorRef.current) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 90;
+    shouldStickToBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setIsScrolledUp(false);
+      setUnseenBelowCount(0);
+    } else if (distanceFromBottom > 140) {
+      setIsScrolledUp(true);
+    }
+  }, []);
+
+  const handleLoadOlder = useCallback(async () => {
+    if (previewMode || loadingOlder || !hasMoreOlder) return;
+    const oldest = combinedMessages[0];
+    const el = scrollContainerRef.current;
+    if (!oldest || !el) return;
+
+    setLoadingOlder(true);
+    try {
+      const res = await api.loadOlderMessages(
+        scopeType,
+        scopeId,
+        realm?.id,
+        oldest.createdAt,
+        50
+      );
+      if (res.messages.length > 0) {
+        restoreScrollAnchorRef.current = {
+          prevScrollHeight: el.scrollHeight,
+          prevScrollTop: el.scrollTop,
+        };
+        setOlderMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const uniqueIncoming = res.messages.filter((m) => !seen.has(m.id));
+          return [...uniqueIncoming, ...prev];
+        });
+      }
+      if (!res.hasMore) {
+        setExhaustedOlder(true);
+      }
+    } catch (err) {
+      setUploadError(formatAppError(err, locale));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [previewMode, loadingOlder, hasMoreOlder, combinedMessages, scopeType, scopeId, realm?.id, locale]);
+
+  // Reset per-channel/DM state & force stick-to-bottom on scope switch
   useEffect(() => {
+    setOlderMessages([]);
+    setLoadingOlder(false);
+    setExhaustedOlder(false);
+    setIsScrolledUp(false);
+    setUnseenBelowCount(0);
+    setReplyTo(null);
+    setEditingMsg(null);
+    setShowPins(false);
+    setSearchQuery('');
+    setPendingAttachmentUrl(null);
+    setUploadError(null);
+    setProfileActionFeedback(null);
+  }, [scopeKey, scopeType, scopeId]);
+
+  // Synchronously maintain bottom scroll on initial load, new messages (when sticky or mine),
+  // and preserve exact scroll position when prepending older history.
+  useLayoutEffect(() => {
     if (previewMode) return;
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, scopeId, previewMode]);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    if (prevScopeKeyRef.current !== scopeKey) {
+      prevScopeKeyRef.current = scopeKey;
+      prevLastMsgIdRef.current = null;
+      shouldStickToBottomRef.current = true;
+      restoreScrollAnchorRef.current = null;
+    }
+
+    if (restoreScrollAnchorRef.current) {
+      const { prevScrollHeight, prevScrollTop } = restoreScrollAnchorRef.current;
+      restoreScrollAnchorRef.current = null;
+      el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight);
+      return;
+    }
+
+    const lastMsg = combinedMessages[combinedMessages.length - 1];
+    const lastMsgId = lastMsg?.id ?? null;
+
+    if (!lastMsgId) {
+      prevLastMsgIdRef.current = null;
+      return;
+    }
+
+    const isInitialForScope = prevLastMsgIdRef.current === null;
+    const hasNewLastMsg = lastMsgId !== prevLastMsgIdRef.current;
+
+    if (!isInitialForScope && !hasNewLastMsg) {
+      return;
+    }
+
+    const isMine = lastMsg.authorId === currentUser.id;
+    prevLastMsgIdRef.current = lastMsgId;
+
+    if (isInitialForScope || isMine || shouldStickToBottomRef.current) {
+      shouldStickToBottomRef.current = true;
+      setIsScrolledUp(false);
+      setUnseenBelowCount(0);
+      scrollToBottomNow(false);
+
+      const raf = requestAnimationFrame(() => {
+        if (shouldStickToBottomRef.current) scrollToBottomNow(false);
+      });
+      const timer = window.setTimeout(() => {
+        if (shouldStickToBottomRef.current) scrollToBottomNow(false);
+      }, 170);
+
+      return () => {
+        cancelAnimationFrame(raf);
+        window.clearTimeout(timer);
+      };
+    } else if (!isInitialForScope && hasNewLastMsg) {
+      setUnseenBelowCount((c) => c + 1);
+    }
+  }, [combinedMessages, currentUser.id, previewMode, scopeKey, scrollToBottomNow]);
+
+  // Keep pinned to bottom through motion animations, image loads, emoji fetches, or composer resizes
+  useEffect(() => {
+    if (previewMode || typeof ResizeObserver === 'undefined') return;
+    const scroller = scrollContainerRef.current;
+    const feed = feedContentRef.current;
+    if (!scroller && !feed) return;
+
+    const ro = new ResizeObserver(() => {
+      if (shouldStickToBottomRef.current && !restoreScrollAnchorRef.current) {
+        scrollToBottomNow(false);
+      }
+    });
+    if (scroller) ro.observe(scroller);
+    if (feed) ro.observe(feed);
+    return () => ro.disconnect();
+  }, [previewMode, scrollToBottomNow]);
 
   useEffect(() => {
     if (!previewMode) return;
@@ -155,16 +367,6 @@ export function ChatView({
       setComposer(previewComposerText);
     }
   }, [previewMode, previewComposerText]);
-
-  useEffect(() => {
-    setReplyTo(null);
-    setEditingMsg(null);
-    setShowPins(false);
-    setSearchQuery('');
-    setPendingAttachmentUrl(null);
-    setUploadError(null);
-    setProfileActionFeedback(null);
-  }, [scopeType, scopeId]);
 
   useEffect(() => {
     setProfileActionFeedback(null);
@@ -208,13 +410,13 @@ export function ChatView({
 
   const filteredMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return messages;
-    return messages.filter(
+    if (!q) return combinedMessages;
+    return combinedMessages.filter(
       (m) =>
         m.content.toLowerCase().includes(q) ||
         m.author.displayName.toLowerCase().includes(q)
     );
-  }, [messages, searchQuery]);
+  }, [combinedMessages, searchQuery]);
 
   const liveMemberMap = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -254,13 +456,13 @@ export function ChatView({
     [dmPeer, friendByUserId]
   );
 
-  const isDmLockedByFriendship =
-    !previewMode &&
-    scopeType === 'dm' &&
-    Boolean(dm && !dm.isGroup) &&
-    friendsLoaded &&
-    Boolean(dmPeer) &&
-    dmPeerRelation?.state !== 'accepted';
+  const isDmLockedByFriendship = previewMode
+    ? Boolean(previewDmLocked)
+    : scopeType === 'dm' &&
+      Boolean(dm && !dm.isGroup) &&
+      friendsLoaded &&
+      Boolean(dmPeer) &&
+      dmPeerRelation?.state !== 'accepted';
 
   const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
   const onlineMembers = useMemo(
@@ -331,6 +533,10 @@ export function ChatView({
     const replyId = replyTo?.id ?? null;
     setReplyTo(null);
     if (previewMode) return;
+    shouldStickToBottomRef.current = true;
+    setIsScrolledUp(false);
+    setUnseenBelowCount(0);
+    requestAnimationFrame(() => scrollToBottomNow(false));
     soundEngine.playMessageSend();
     try {
       await api.sendMessage({
@@ -391,7 +597,7 @@ export function ChatView({
 
   return (
     <div
-      className="flex-1 flex flex-col h-full min-w-0 dc-bg-chat relative"
+      className="flex-1 flex flex-col h-full min-h-0 min-w-0 overflow-hidden dc-bg-chat relative"
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -520,8 +726,13 @@ export function ChatView({
         </AnimatePresence>
 
         {/* Scrollable Messages Pane */}
-        <div className="flex-1 flex flex-col min-w-0 h-full">
-          <div className="flex-1 overflow-y-auto dc-scroll px-4 pt-6 pb-2">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative">
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleMessagesScroll}
+            className="flex-1 overflow-y-auto dc-scroll px-4 pt-6 pb-2 [overflow-anchor:none]"
+          >
+            <div ref={feedContentRef}>
             {/* Discord Server Onboarding Cards in #general */}
             {isGeneralChannel && (
               <div className="max-w-[560px] mx-auto mb-8 text-center">
@@ -620,6 +831,22 @@ export function ChatView({
                     ? t(locale, 'noMessagesDesc', { name: channel?.name ?? 'general' })
                     : t(locale, 'dmStartDesc', { name: title })}
                 </p>
+              </div>
+            )}
+
+            {/* Older history loader */}
+            {hasMoreOlder && (
+              <div className="flex justify-center mb-4">
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={() => void handleLoadOlder()}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#202026] hover:bg-[#2A2A33] border border-[#2D2D36] text-xs font-medium text-[#DBDEE1] disabled:opacity-60 transition cursor-pointer"
+                >
+                  {loadingOlder
+                    ? t(locale, 'loadingOlderMessages')
+                    : t(locale, 'loadOlderMessages')}
+                </button>
               </div>
             )}
 
@@ -841,6 +1068,11 @@ export function ChatView({
                                   <img
                                     src={msg.attachmentUrl}
                                     alt={msg.content || 'Uploaded photo'}
+                                    onLoad={() => {
+                                      if (shouldStickToBottomRef.current && !restoreScrollAnchorRef.current) {
+                                        scrollToBottomNow(false);
+                                      }
+                                    }}
                                     className="max-h-[300px] w-auto object-contain block"
                                   />
                                 </button>
@@ -884,9 +1116,36 @@ export function ChatView({
                   </motion.div>
                 );
               })}
-              <div ref={bottomRef} />
+              <div ref={bottomRef} className="h-1" />
+            </div>
             </div>
           </div>
+
+          {/* Floating Jump-to-Bottom Pill when reading older messages */}
+          <AnimatePresence>
+            {(isScrolledUp || unseenBelowCount > 0) && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.16 }}
+                className="pointer-events-none absolute bottom-[78px] inset-x-4 z-20 flex justify-end"
+              >
+                <button
+                  type="button"
+                  onClick={handleJumpToBottom}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold shadow-lg transition cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>
+                    {unseenBelowCount > 0
+                      ? t(locale, 'newMessagesBelow', { count: String(unseenBelowCount) })
+                      : t(locale, 'jumpToBottom')}
+                  </span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Typing Indicator */}
           <div className="h-6 px-4 flex items-center gap-2 shrink-0">
@@ -1037,7 +1296,11 @@ export function ChatView({
                           setDmLockBusy(false);
                         }
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#23A55A] hover:bg-[#1E8E4C] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition"
+                      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-white text-xs font-semibold shrink-0 transition ${
+                        previewAcceptHighlight
+                          ? 'bg-[#1E8E4C] ring-2 ring-white/75 scale-[1.03]'
+                          : 'bg-[#23A55A] hover:bg-[#1E8E4C] disabled:opacity-60'
+                      }`}
                     >
                       <Check className="w-3.5 h-3.5" />
                       {t(locale, 'acceptRequest')}

@@ -14,6 +14,7 @@ interface AuthGateProps {
     suggestedDisplayName: string;
   } | null;
   onToggleLocale: () => void;
+  onOpenWhatsNew?: () => void;
   onAuthenticated: (user: UserProfile) => Promise<void> | void;
 }
 
@@ -62,6 +63,7 @@ export function AuthGate({
   locale,
   pendingProfileSetup,
   onToggleLocale,
+  onOpenWhatsNew,
   onAuthenticated,
 }: AuthGateProps) {
   const [heroDisplayName, setHeroDisplayName] = useState('');
@@ -166,19 +168,31 @@ export function AuthGate({
           />
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onToggleLocale}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition whitespace-nowrap shrink-0"
           >
             <Globe className="w-3.5 h-3.5" />
             {locale.toUpperCase()}
           </button>
+          {onOpenWhatsNew && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiTick();
+                onOpenWhatsNew();
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {t(locale, 'whatsNew')}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openAuthModal('login')}
-            className="px-4 py-1.5 rounded-full bg-white text-[#1E1F22] hover:bg-[#E3E5E8] text-xs font-bold transition shadow-sm"
+            className="px-4 py-1.5 rounded-full bg-white text-[#1E1F22] hover:bg-[#E3E5E8] text-xs font-bold transition shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
           >
             {t(locale, 'signIn')}
           </button>

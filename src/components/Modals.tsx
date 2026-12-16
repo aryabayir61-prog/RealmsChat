@@ -872,12 +872,26 @@ export function ServerSettingsModal({
   locale,
   onClose,
   onUpdated,
+  embedded = false,
+  previewTab,
+  previewSelectedRoleId,
+  previewRoleName,
+  previewRoleColor,
+  previewRolePerms,
+  previewExpandedMemberId,
 }: {
   realm: Realm;
   currentUserId: string;
   locale: LocaleCode;
   onClose: () => void;
   onUpdated: (realm: Realm) => Promise<void> | void;
+  embedded?: boolean;
+  previewTab?: 'general' | 'roles' | 'members';
+  previewSelectedRoleId?: string | null;
+  previewRoleName?: string;
+  previewRoleColor?: string;
+  previewRolePerms?: RealmPermission[];
+  previewExpandedMemberId?: string | null;
 }) {
   const canManageServer = hasRealmPermission(realm, currentUserId, 'manageServer');
   const canManageRoles = hasRealmPermission(realm, currentUserId, 'manageRoles');
@@ -885,7 +899,7 @@ export function ServerSettingsModal({
 
   type ServerTab = 'general' | 'roles' | 'members';
   const [tab, setTab] = useState<ServerTab>(() =>
-    canManageServer ? 'general' : canManageRoles ? 'roles' : 'members'
+    previewTab ?? (canManageServer ? 'general' : canManageRoles ? 'roles' : 'members')
   );
 
   // General tab state
@@ -900,18 +914,45 @@ export function ServerSettingsModal({
 
   // Roles tab state
   const roles = realm.roles ?? [];
-  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(() => roles[0]?.id ?? null);
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(
+    () => previewSelectedRoleId ?? roles[0]?.id ?? null
+  );
   const selectedRole = useMemo(
     () => roles.find((r) => r.id === selectedRoleId) ?? roles[0] ?? null,
     [roles, selectedRoleId]
   );
-  const [roleName, setRoleName] = useState(selectedRole?.name ?? '');
-  const [roleColor, setRoleColor] = useState<string>(selectedRole?.color ?? ROLE_COLOR_PALETTE[1]);
-  const [rolePerms, setRolePerms] = useState<RealmPermission[]>(selectedRole?.permissions ?? []);
+  const [roleName, setRoleName] = useState(previewRoleName ?? selectedRole?.name ?? '');
+  const [roleColor, setRoleColor] = useState<string>(
+    previewRoleColor ?? selectedRole?.color ?? ROLE_COLOR_PALETTE[1]
+  );
+  const [rolePerms, setRolePerms] = useState<RealmPermission[]>(
+    previewRolePerms ?? selectedRole?.permissions ?? []
+  );
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (previewTab !== undefined) setTab(previewTab);
+  }, [previewTab]);
+
+  useEffect(() => {
+    if (previewSelectedRoleId !== undefined) setSelectedRoleId(previewSelectedRoleId);
+  }, [previewSelectedRoleId]);
+
+  useEffect(() => {
+    if (previewRoleName !== undefined) setRoleName(previewRoleName);
+  }, [previewRoleName]);
+
+  useEffect(() => {
+    if (previewRoleColor !== undefined) setRoleColor(previewRoleColor);
+  }, [previewRoleColor]);
+
+  useEffect(() => {
+    if (previewRolePerms !== undefined) setRolePerms(previewRolePerms);
+  }, [previewRolePerms]);
+
+  useEffect(() => {
+    if (embedded) return;
     if (selectedRole) {
       setRoleName(selectedRole.name);
       setRoleColor(selectedRole.color);
@@ -922,14 +963,20 @@ export function ServerSettingsModal({
       setRolePerms([]);
     }
     setRoleError(null);
-  }, [selectedRole?.id]);
+  }, [selectedRole?.id, embedded]);
 
   // Members tab state
   const [memberSearch, setMemberSearch] = useState('');
-  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(
+    previewExpandedMemberId ?? null
+  );
   const [kickConfirmId, setKickConfirmId] = useState<string | null>(null);
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (previewExpandedMemberId !== undefined) setExpandedMemberId(previewExpandedMemberId);
+  }, [previewExpandedMemberId]);
 
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase().replace(/^@/, '');
@@ -1068,18 +1115,24 @@ export function ServerSettingsModal({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={embedded ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-      onClick={onClose}
+      className={
+        embedded
+          ? 'w-full flex items-center justify-center'
+          : 'fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4'
+      }
+      onClick={embedded ? undefined : onClose}
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.96 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6 max-h-[90vh] flex flex-col"
+        className={`w-full max-w-lg rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6 flex flex-col ${
+          embedded ? 'max-h-full' : 'max-h-[90vh]'
+        }`}
       >
         <div className="flex items-center justify-between mb-3 shrink-0">
           <h3 className="text-lg font-bold text-white">{t(locale, 'serverSettings')}</h3>
@@ -1826,6 +1879,11 @@ export function CreateChannelModal({
   locale,
   onClose,
   onCreated,
+  embedded = false,
+  previewSelectedCat,
+  previewCustomCategory,
+  previewChannelName,
+  previewChannelTopic,
 }: {
   realmId: string;
   existingCategories: string[];
@@ -1834,20 +1892,46 @@ export function CreateChannelModal({
   locale: LocaleCode;
   onClose: () => void;
   onCreated: (realm: Realm, channelId: string) => Promise<void> | void;
+  embedded?: boolean;
+  previewSelectedCat?: string;
+  previewCustomCategory?: string;
+  previewChannelName?: string;
+  previewChannelTopic?: string;
 }) {
   const categoryOptions = useMemo(() => {
     const base = existingCategories.length > 0 ? existingCategories : ['Text Channels'];
     return Array.from(new Set(base));
   }, [existingCategories]);
 
-  const [name, setName] = useState('');
-  const [topic, setTopic] = useState('');
+  const [name, setName] = useState(previewChannelName ?? '');
+  const [topic, setTopic] = useState(previewChannelTopic ?? '');
   const [selectedCat, setSelectedCat] = useState<string>(() =>
-    initialNewCategory ? '__new__' : defaultCategory || categoryOptions[0] || 'Text Channels'
+    previewSelectedCat ??
+    (initialNewCategory ? '__new__' : defaultCategory || categoryOptions[0] || 'Text Channels')
   );
-  const [customCategory, setCustomCategory] = useState('');
+  const [customCategory, setCustomCategory] = useState(previewCustomCategory ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!embedded) return;
+    if (previewSelectedCat !== undefined) setSelectedCat(previewSelectedCat);
+  }, [embedded, previewSelectedCat]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    if (previewCustomCategory !== undefined) setCustomCategory(previewCustomCategory);
+  }, [embedded, previewCustomCategory]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    if (previewChannelName !== undefined) setName(previewChannelName);
+  }, [embedded, previewChannelName]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    if (previewChannelTopic !== undefined) setTopic(previewChannelTopic);
+  }, [embedded, previewChannelTopic]);
 
   const resolvedCategory = selectedCat === '__new__' ? customCategory.trim() : selectedCat;
   const slugPreview = sanitizeChannelSlug(name);
@@ -1875,11 +1959,15 @@ export function CreateChannelModal({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={embedded ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-      onClick={onClose}
+      className={
+        embedded
+          ? 'w-full flex items-center justify-center'
+          : 'fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4'
+      }
+      onClick={embedded ? undefined : onClose}
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.96 }}
@@ -2442,6 +2530,8 @@ export function QuickSwitcherModal({
   onClose,
   onSelectDm,
   onSelectChannel,
+  embedded = false,
+  previewQuery,
 }: {
   locale: LocaleCode;
   currentUser: UserProfile;
@@ -2450,8 +2540,16 @@ export function QuickSwitcherModal({
   onClose: () => void;
   onSelectDm: (dmId: string) => void;
   onSelectChannel: (realmId: string, channelId: string) => void;
+  embedded?: boolean;
+  previewQuery?: string;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(previewQuery ?? '');
+
+  useEffect(() => {
+    if (embedded && previewQuery !== undefined) {
+      setQ(previewQuery);
+    }
+  }, [embedded, previewQuery]);
 
   const items = useMemo(() => {
     const out: { key: string; label: string; sub: string; action: () => void }[] = [];
@@ -2492,11 +2590,15 @@ export function QuickSwitcherModal({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={embedded ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center pt-24 p-4"
-      onClick={onClose}
+      className={
+        embedded
+          ? 'w-full flex items-center justify-center'
+          : 'fixed inset-0 z-50 bg-black/75 flex items-start justify-center pt-24 p-4'
+      }
+      onClick={embedded ? undefined : onClose}
     >
       <motion.div
         initial={{ opacity: 0, y: -8, scale: 0.97 }}

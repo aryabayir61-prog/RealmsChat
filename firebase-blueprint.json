@@ -251,6 +251,76 @@
         "expiresAt": { "type": "number" }
       },
       "required": ["uid", "displayName", "expiresAt"]
+    },
+    "WhatsNewRelease": {
+      "title": "WhatsNewRelease",
+      "description": "Public Realms release showcase metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "titleTr": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitleTr": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "subtitleEn": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "publishedLabelTr": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "publishedLabelEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "voice": { "type": "string", "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"] },
+        "chapterCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "titleTr",
+        "titleEn",
+        "subtitleTr",
+        "subtitleEn",
+        "publishedLabelTr",
+        "publishedLabelEn",
+        "voice",
+        "chapterCount",
+        "updatedAt"
+      ]
+    },
+    "WhatsNewClip": {
+      "title": "WhatsNewClip",
+      "description": "Public release chapter metadata and Gemini TTS WAV voiceover clip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["scene_1", "scene_2", "scene_3", "scene_4", "scene_5"] },
+        "order": { "type": "number" },
+        "titleTr": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summaryTr": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "summaryEn": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "highlightsTr": { "type": "array" },
+        "highlightsEn": { "type": "array" },
+        "narrationTr": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "narrationEn": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "voice": { "type": "string", "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"] },
+        "mimeType": { "type": "string", "enum": ["audio/wav", "audio/mpeg"] },
+        "audioBase64": { "type": "string", "maxLength": 900000 },
+        "fallbackAudioUrl": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "durationSec": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "order",
+        "titleTr",
+        "titleEn",
+        "summaryTr",
+        "summaryEn",
+        "highlightsTr",
+        "highlightsEn",
+        "narrationTr",
+        "narrationEn",
+        "voice",
+        "mimeType",
+        "audioBase64",
+        "fallbackAudioUrl",
+        "durationSec",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -309,6 +379,14 @@
     "/realms/{realmId}/channels/{channelId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Messages inside a Realm channel."
+    },
+    "/whatsnew/{releaseId}": {
+      "schema": { "$ref": "#/entities/WhatsNewRelease" },
+      "description": "Public Realms What's New release metadata."
+    },
+    "/whatsnew/{releaseId}/clips/{clipId}": {
+      "schema": { "$ref": "#/entities/WhatsNewClip" },
+      "description": "Public What's New chapter summaries and Gemini TTS WAV voiceovers."
     }
   }
 }
