@@ -258,6 +258,28 @@ service cloud.firestore {
         request.auth.uid in get(/databases/$(database)/documents/dms/$(dmId)).data.participantIds;
     }
 
+    function isAcceptedPair(uidA, uidB) {
+      return (
+        exists(/databases/$(database)/documents/friends/$(uidA + '__' + uidB)) &&
+        get(/databases/$(database)/documents/friends/$(uidA + '__' + uidB)).data.state == 'accepted'
+      ) || (
+        exists(/databases/$(database)/documents/friends/$(uidB + '__' + uidA)) &&
+        get(/databases/$(database)/documents/friends/$(uidB + '__' + uidA)).data.state == 'accepted'
+      );
+    }
+
+    function isDmPairAccepted(participants) {
+      return participants.size() == 2 && isAcceptedPair(participants[0], participants[1]);
+    }
+
+    function isDmChatAllowed(dmId) {
+      return isDmMember(dmId) &&
+        (
+          get(/databases/$(database)/documents/dms/$(dmId)).data.isGroup == true ||
+          isDmPairAccepted(get(/databases/$(database)/documents/dms/$(dmId)).data.participantIds)
+        );
+    }
+
     function isRealmMember(realmId) {
       return exists(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid));
     }
@@ -349,7 +371,12 @@ service cloud.firestore {
 
     // --- Friends ---
     match /friends/{relationId} {
-      allow get: if isVerified() && isValidId(relationId) && (request.auth.uid in existing().participantIds);
+      allow get: if isVerified() &&
+        isValidId(relationId) &&
+        (
+          (resource == null && relationId.split('__').size() == 2 && (request.auth.uid in relationId.split('__'))) ||
+          (resource != null && (request.auth.uid in existing().participantIds))
+        );
       allow list: if isVerified() && (request.auth.uid in resource.data.participantIds);
       allow create: if isVerified() &&
         isValidId(relationId) &&
@@ -378,18 +405,39 @@ service cloud.firestore {
            incoming().blockedBy == request.auth.uid &&
            incoming().diff(existing()).affectedKeys().hasOnly(['state', 'blockedBy', 'requesterId', 'recipientId', 'updatedAt']))
         );
-      allow delete: if isVerified() && isValidId(relationId) && (request.auth.uid in existing().participantIds);
+      allow delete: if isVerified() &&
+        isValidId(relationId) &&
+        (
+          (existing().state != 'blocked' && (request.auth.uid in existing().participantIds)) ||
+          (existing().state == 'blocked' && existing().blockedBy == request.auth.uid)
+        );
     }
 
     // --- Direct Messages & Group DMs ---
     match /dms/{dmId} {
-      allow get: if isVerified() && isValidId(dmId) && (request.auth.uid in existing().participantIds);
+      allow get: if isVerified() &&
+        isValidId(dmId) &&
+        (
+          (resource == null &&
+           dmId.size() > 5 &&
+           dmId.matches('^dm_.*') &&
+           dmId[3:dmId.size()].split('__').size() == 2 &&
+           (request.auth.uid in dmId[3:dmId.size()].split('__'))) ||
+          (resource != null && (request.auth.uid in existing().participantIds))
+        );
       allow list: if isVerified() && (request.auth.uid in resource.data.participantIds);
       allow create: if isVerified() &&
         isValidId(dmId) &&
         isValidDmThread(incoming(), dmId) &&
         (request.auth.uid in incoming().participantIds) &&
-        (!incoming().isGroup || incoming().ownerId == request.auth.uid) &&
+        (
+          (incoming().isGroup == true && incoming().ownerId == request.auth.uid) ||
+          (incoming().isGroup == false &&
+           incoming().ownerId == null &&
+           incoming().participantIds.size() == 2 &&
+           dmId == 'dm_' + incoming().participantIds[0] + '__' + incoming().participantIds[1] &&
+           isDmPairAccepted(incoming().participantIds))
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerified() &&
@@ -403,7 +451,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessagePreview', 'updatedAt']) ||
+          ((existing().isGroup == true || isDmPairAccepted(existing().participantIds)) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessagePreview', 'updatedAt'])) ||
           (existing().isGroup == true && existing().ownerId == request.auth.uid &&
            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']))
         );
@@ -415,7 +464,7 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) &&
           isValidId(dmId) &&
           isValidId(userId) &&
-          isDmMember(dmId) &&
+          isDmChatAllowed(dmId) &&
           isValidTyping(incoming(), userId);
         allow delete: if isOwner(userId) && isValidId(dmId) && isValidId(userId) && isDmMember(dmId);
       }
@@ -426,7 +475,7 @@ service cloud.firestore {
         allow create: if isVerified() &&
           isValidId(dmId) &&
           isValidId(messageId) &&
-          isDmMember(dmId) &&
+          isDmChatAllowed(dmId) &&
           isValidMessage(incoming(), messageId) &&
           incoming().authorId == request.auth.uid &&
           incoming().isSystem == false &&

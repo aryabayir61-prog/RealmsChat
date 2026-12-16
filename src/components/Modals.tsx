@@ -24,6 +24,7 @@ import {
 import type { DMThread, LocaleCode, Realm, SoundPack, UserProfile } from '../shared/types';
 import { AVATAR_PALETTE, getInitials } from '../shared/validation';
 import { api } from '../utils/api';
+import { formatAppError } from '../utils/errors';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 import { uploadImageFile } from '../utils/upload';
@@ -1101,36 +1102,26 @@ export function CreateGroupDmModal({
   onClose: () => void;
   onCreated: (dm: DMThread) => Promise<void> | void;
 }) {
-  const accepted = friends.filter((f) => f.state === 'accepted').map((f) => f.user);
+  const accepted = useMemo(
+    () => friends.filter((f) => f.state === 'accepted').map((f) => f.user),
+    [friends]
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [groupName, setGroupName] = useState('');
   const [lookup, setLookup] = useState('');
-  const [lookupResults, setLookupResults] = useState<UserProfile[]>([]);
   const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    const q = lookup.trim();
-    if (q.length < 2) {
-      setLookupResults([]);
-      return;
-    }
-    const timer = setTimeout(() => {
-      api
-        .lookupUsers(q)
-        .then((res) => setLookupResults(res.users))
-        .catch(() => setLookupResults([]));
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [lookup]);
+  const [error, setError] = useState<string | null>(null);
 
   const candidates = useMemo(() => {
-    const map = new Map<string, UserProfile>();
-    for (const u of accepted) map.set(u.id, u);
-    for (const u of lookupResults) map.set(u.id, u);
-    return Array.from(map.values());
-  }, [accepted, lookupResults]);
+    const q = lookup.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return accepted;
+    return accepted.filter(
+      (u) => u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q)
+    );
+  }, [accepted, lookup]);
 
   const toggle = (id: string) => {
+    setError(null);
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
@@ -1139,6 +1130,7 @@ export function CreateGroupDmModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (selectedIds.length === 0) return;
+    setError(null);
     setCreating(true);
     try {
       const res = await api.createDM({
@@ -1148,6 +1140,8 @@ export function CreateGroupDmModal({
       });
       soundEngine.playMessageSend();
       await onCreated(res.dm);
+    } catch (err) {
+      setError(formatAppError(err, locale));
     } finally {
       setCreating(false);
     }
@@ -1180,7 +1174,9 @@ export function CreateGroupDmModal({
             type="text"
             value={lookup}
             onChange={(e) => setLookup(e.target.value)}
-            placeholder={t(locale, 'addFriendPlaceholder')}
+            placeholder={
+              locale === 'tr' ? 'Kabul edilen arkadaşlarda ara...' : 'Filter accepted friends...'
+            }
             className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white placeholder-[#72767D] outline-none focus:border-[#5865F2]"
           />
 
@@ -1196,10 +1192,12 @@ export function CreateGroupDmModal({
 
           <div className="max-h-56 overflow-y-auto dc-scroll space-y-1">
             {candidates.length === 0 ? (
-              <p className="text-xs text-[#80848E] text-center py-6">
-                {locale === 'tr'
-                  ? 'Kullanıcı aramak için yukarıya en az 2 harf yaz.'
-                  : 'Type at least 2 characters above to find users.'}
+              <p className="text-xs text-[#80848E] text-center py-6 px-3 leading-relaxed">
+                {accepted.length === 0
+                  ? t(locale, 'dmOnlyFriendsHint')
+                  : locale === 'tr'
+                  ? 'Eşleşen arkadaş bulunamadı.'
+                  : 'No matching friends found.'}
               </p>
             ) : (
               candidates.map((u) => {
@@ -1234,6 +1232,12 @@ export function CreateGroupDmModal({
               })
             )}
           </div>
+
+          {error && (
+            <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+              {error}
+            </div>
+          )}
 
           <button
             type="submit"

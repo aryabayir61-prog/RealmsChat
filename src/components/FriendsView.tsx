@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { FriendRelation, LocaleCode } from '../shared/types';
 import { api } from '../utils/api';
+import { formatAppError } from '../utils/errors';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 import { Avatar } from './Avatar';
@@ -42,7 +43,13 @@ export function FriendsView({
   const [handleInput, setHandleInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [listFeedback, setListFeedback] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+    dmUserId?: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [busyRelId, setBusyRelId] = useState<string | null>(null);
 
   const onlineFriends = useMemo(
     () => friends.filter((f) => f.state === 'accepted' && f.user.effectiveStatus !== 'offline'),
@@ -108,7 +115,7 @@ export function FriendsView({
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Request failed.',
+        text: formatAppError(err, locale),
       });
     } finally {
       setSubmitting(false);
@@ -123,6 +130,7 @@ export function FriendsView({
         type="button"
         onClick={() => {
           soundEngine.playUiTick();
+          setListFeedback(null);
           setTab(id);
         }}
         className={`px-2.5 py-1 rounded-md text-[13px] font-medium flex items-center gap-1.5 transition ${
@@ -289,6 +297,33 @@ export function FriendsView({
                 <Search className="w-4 h-4 text-[#80848E] absolute right-3 top-1/2 -translate-y-1/2" />
               </div>
 
+              {listFeedback && (
+                <div
+                  className={`mb-3 rounded-lg px-3.5 py-2.5 text-xs font-medium border flex items-center justify-between gap-3 ${
+                    listFeedback.kind === 'ok'
+                      ? 'bg-[#23A55A]/15 border-[#23A55A]/30 text-[#57F287]'
+                      : 'bg-[#F23F43]/15 border-[#F23F43]/30 text-[#FA777A]'
+                  }`}
+                >
+                  <span>{listFeedback.text}</span>
+                  {listFeedback.dmUserId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = listFeedback.dmUserId!;
+                        setListFeedback(null);
+                        void onStartDmWithUser(targetId).catch((err) => {
+                          setListFeedback({ kind: 'err', text: formatAppError(err, locale) });
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-[#23A55A] hover:bg-[#1E8E4C] text-white text-[11px] font-semibold shrink-0 transition"
+                    >
+                      {locale === 'tr' ? 'Mesaj Gönder' : 'Send Message'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#949BA4] mb-2 px-1">
                 {tab === 'online'
                   ? t(locale, 'online')
@@ -361,20 +396,46 @@ export function FriendsView({
                           <>
                             <button
                               type="button"
-                              onClick={() => onStartDmWithUser(rel.user.id)}
-                              title="Message"
-                              className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#2B2D31] text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
+                              disabled={busyRelId === rel.id}
+                              onClick={async () => {
+                                setListFeedback(null);
+                                setBusyRelId(rel.id);
+                                try {
+                                  await onStartDmWithUser(rel.user.id);
+                                } catch (err) {
+                                  setListFeedback({
+                                    kind: 'err',
+                                    text: formatAppError(err, locale),
+                                  });
+                                } finally {
+                                  setBusyRelId(null);
+                                }
+                              }}
+                              title={locale === 'tr' ? 'Mesaj Gönder' : 'Message'}
+                              className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#2B2D31] disabled:opacity-50 text-[#B5BAC1] hover:text-white flex items-center justify-center transition"
                             >
                               <MessageCircle className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
+                              disabled={busyRelId === rel.id}
                               onClick={async () => {
-                                await api.blockUser(rel.user.id);
-                                await onRefreshFriends();
+                                setListFeedback(null);
+                                setBusyRelId(rel.id);
+                                try {
+                                  await api.blockUser(rel.user.id);
+                                  await onRefreshFriends();
+                                } catch (err) {
+                                  setListFeedback({
+                                    kind: 'err',
+                                    text: formatAppError(err, locale),
+                                  });
+                                } finally {
+                                  setBusyRelId(null);
+                                }
                               }}
-                              title="Block"
-                              className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
+                              title={locale === 'tr' ? 'Engelle' : 'Block'}
+                              className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#F23F43]/20 disabled:opacity-50 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
                             >
                               <Ban className="w-4 h-4" />
                             </button>
@@ -384,13 +445,33 @@ export function FriendsView({
                         {rel.state === 'pending_incoming' && (
                           <button
                             type="button"
+                            disabled={busyRelId === rel.id}
                             onClick={async () => {
-                              await api.acceptFriendRequest(rel.id);
-                              soundEngine.playMessageSend();
-                              await onRefreshFriends();
+                              setListFeedback(null);
+                              setBusyRelId(rel.id);
+                              try {
+                                await api.acceptFriendRequest(rel.id);
+                                soundEngine.playMessageSend();
+                                await onRefreshFriends();
+                                setListFeedback({
+                                  kind: 'ok',
+                                  text:
+                                    locale === 'tr'
+                                      ? `@${rel.user.username} ile artık arkadaşsınız! Yazışmaya başlayabilirsin.`
+                                      : `You are now friends with @${rel.user.username}! You can start chatting.`,
+                                  dmUserId: rel.user.id,
+                                });
+                              } catch (err) {
+                                setListFeedback({
+                                  kind: 'err',
+                                  text: formatAppError(err, locale),
+                                });
+                              } finally {
+                                setBusyRelId(null);
+                              }
                             }}
-                            title="Accept"
-                            className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#23A55A] text-[#23A55A] hover:text-white flex items-center justify-center transition"
+                            title={t(locale, 'acceptRequest')}
+                            className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#23A55A] disabled:opacity-50 text-[#23A55A] hover:text-white flex items-center justify-center transition"
                           >
                             <Check className="w-4 h-4" />
                           </button>
@@ -398,12 +479,24 @@ export function FriendsView({
 
                         <button
                           type="button"
+                          disabled={busyRelId === rel.id}
                           onClick={async () => {
-                            await api.removeFriend(rel.id);
-                            await onRefreshFriends();
+                            setListFeedback(null);
+                            setBusyRelId(rel.id);
+                            try {
+                              await api.removeFriend(rel.id);
+                              await onRefreshFriends();
+                            } catch (err) {
+                              setListFeedback({
+                                kind: 'err',
+                                text: formatAppError(err, locale),
+                              });
+                            } finally {
+                              setBusyRelId(null);
+                            }
                           }}
-                          title="Remove"
-                          className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
+                          title={locale === 'tr' ? 'Kaldır' : 'Remove'}
+                          className="w-9 h-9 rounded-full bg-[#121214] hover:bg-[#F23F43]/20 disabled:opacity-50 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -435,7 +528,13 @@ export function FriendsView({
                 <button
                   key={rel.id}
                   type="button"
-                  onClick={() => onStartDmWithUser(rel.user.id)}
+                  onClick={() => {
+                    setListFeedback(null);
+                    void onStartDmWithUser(rel.user.id).catch((err) => {
+                      setTab('online');
+                      setListFeedback({ kind: 'err', text: formatAppError(err, locale) });
+                    });
+                  }}
                   className="w-full rounded-xl bg-[#16161A] hover:bg-[#202026] border border-[#242429] p-3 flex items-center gap-3 transition text-left"
                 >
                   <Avatar user={rel.user} size="md" borderColor="#16161A" />

@@ -88,6 +88,7 @@ export default function App() {
   } | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [friends, setFriends] = useState<FriendRelation[]>([]);
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
   const [dms, setDms] = useState<DMThread[]>([]);
   const [realms, setRealms] = useState<Realm[]>([]);
 
@@ -129,6 +130,7 @@ export default function App() {
   userRef.current = user;
   const prevMsgCountRef = useRef<number>(0);
   const prevIncomingFriendsRef = useRef<number>(0);
+  const justOpenedDmRef = useRef<{ id: string; at: number } | null>(null);
 
   const activeRealm = useMemo(
     () => (activeView === 'home' ? null : realms.find((r) => r.id === activeView) ?? null),
@@ -162,6 +164,7 @@ export default function App() {
         setUser(null);
         setNeedsProfileSetup(null);
         setFriends([]);
+        setFriendsLoaded(false);
         setDms([]);
         setRealms([]);
         setMessages([]);
@@ -241,6 +244,7 @@ export default function App() {
         }
         prevIncomingFriendsRef.current = incomingCount;
         setFriends(nextFriends);
+        setFriendsLoaded(true);
       },
       (err) => {
         console.error(err);
@@ -250,8 +254,23 @@ export default function App() {
     const unsubDms = api.subscribeDms(
       uid,
       (nextDms) => {
-        setDms(nextDms);
-        setActiveDmId((prev) => (prev && !nextDms.some((d) => d.id === prev) ? null : prev));
+        setDms((prev) => {
+          const pending = justOpenedDmRef.current;
+          if (pending && Date.now() - pending.at < 4000 && !nextDms.some((d) => d.id === pending.id)) {
+            const optimistic = prev.find((d) => d.id === pending.id);
+            return optimistic ? [optimistic, ...nextDms] : nextDms;
+          }
+          return nextDms;
+        });
+        setActiveDmId((prev) => {
+          if (!prev) return null;
+          if (nextDms.some((d) => d.id === prev)) return prev;
+          const pending = justOpenedDmRef.current;
+          if (pending && pending.id === prev && Date.now() - pending.at < 4000) {
+            return prev;
+          }
+          return null;
+        });
       },
       (err) => {
         console.error(err);
@@ -407,6 +426,8 @@ export default function App() {
 
   const handleStartDmWithUser = async (targetUserId: string) => {
     const res = await api.createDM({ participantIds: [targetUserId] });
+    justOpenedDmRef.current = { id: res.dm.id, at: Date.now() };
+    setDms((prev) => (prev.some((d) => d.id === res.dm.id) ? prev : [res.dm, ...prev]));
     setActiveView('home');
     setActiveDmId(res.dm.id);
     setMobileNavOpen(false);
@@ -429,6 +450,7 @@ export default function App() {
     setActiveView('home');
     setActiveDmId(null);
     setFriends([]);
+    setFriendsLoaded(false);
     setDms([]);
     setRealms([]);
     setMessages([]);
@@ -619,6 +641,8 @@ export default function App() {
                       scopeType="dm"
                       scopeId={activeDm.id}
                       dm={activeDm}
+                      friends={friends}
+                      friendsLoaded={friendsLoaded}
                       members={activeDm.participants}
                       messages={messages}
                       typingUsers={activeScopeTyping}
@@ -628,6 +652,9 @@ export default function App() {
                       onStartDmWithUser={handleStartDmWithUser}
                       onSendFriendRequestByHandle={async (handle) => {
                         await api.sendFriendRequest(handle);
+                      }}
+                      onAcceptFriendRequest={async (relationId) => {
+                        await api.acceptFriendRequest(relationId);
                       }}
                       onOpenUserSettings={() => setModal({ type: 'settings' })}
                     />
@@ -649,6 +676,8 @@ export default function App() {
                     scopeId={activeChannel.id}
                     realm={activeRealm}
                     channel={activeChannel}
+                    friends={friends}
+                    friendsLoaded={friendsLoaded}
                     members={activeRealm.members.map((m) => m.user)}
                     messages={messages}
                     typingUsers={activeScopeTyping}
@@ -658,6 +687,9 @@ export default function App() {
                     onStartDmWithUser={handleStartDmWithUser}
                     onSendFriendRequestByHandle={async (handle) => {
                       await api.sendFriendRequest(handle);
+                    }}
+                    onAcceptFriendRequest={async (relationId) => {
+                      await api.acceptFriendRequest(relationId);
                     }}
                     onOpenServerSettings={() =>
                       setModal({ type: 'server-settings', realmId: activeRealm.id })
@@ -718,6 +750,8 @@ export default function App() {
                   friends={friends}
                   onClose={() => setModal(null)}
                   onCreated={async (dm) => {
+                    justOpenedDmRef.current = { id: dm.id, at: Date.now() };
+                    setDms((prev) => (prev.some((d) => d.id === dm.id) ? prev : [dm, ...prev]));
                     setActiveView('home');
                     setActiveDmId(dm.id);
                     setModal(null);

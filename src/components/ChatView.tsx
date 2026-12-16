@@ -34,6 +34,7 @@ import {
 import type {
   ChatMessage,
   DMThread,
+  FriendRelation,
   LocaleCode,
   Realm,
   RealmChannel,
@@ -41,6 +42,7 @@ import type {
 } from '../shared/types';
 import { formatMessageTimestamp, shouldGroupMessage } from '../shared/validation';
 import { api } from '../utils/api';
+import { formatAppError } from '../utils/errors';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 import { hasAnyEmoji } from '../utils/notoEmoji';
@@ -58,6 +60,8 @@ interface ChatViewProps {
   realm?: Realm;
   channel?: RealmChannel;
   dm?: DMThread;
+  friends?: FriendRelation[];
+  friendsLoaded?: boolean;
   members: UserProfile[];
   messages: ChatMessage[];
   typingUsers: { userId: string; displayName: string }[];
@@ -66,8 +70,12 @@ interface ChatViewProps {
   onEmitTyping: () => void;
   onStartDmWithUser: (userId: string) => Promise<void>;
   onSendFriendRequestByHandle: (handle: string) => Promise<void>;
+  onAcceptFriendRequest?: (relationId: string) => Promise<void>;
   onOpenServerSettings?: () => void;
   onOpenUserSettings?: () => void;
+  previewMode?: boolean;
+  previewOpenEmojiPicker?: boolean;
+  previewComposerText?: string;
 }
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '👀', '🎉'];
@@ -80,6 +88,8 @@ export function ChatView({
   realm,
   channel,
   dm,
+  friends = [],
+  friendsLoaded = false,
   members,
   messages,
   typingUsers,
@@ -88,8 +98,12 @@ export function ChatView({
   onEmitTyping,
   onStartDmWithUser,
   onSendFriendRequestByHandle,
+  onAcceptFriendRequest,
   onOpenServerSettings,
   onOpenUserSettings,
+  previewMode = false,
+  previewOpenEmojiPicker,
+  previewComposerText,
 }: ChatViewProps) {
   const [composer, setComposer] = useState('');
   const [pendingAttachmentUrl, setPendingAttachmentUrl] = useState<string | null>(null);
@@ -104,6 +118,12 @@ export function ChatView({
   const [searchQuery, setSearchQuery] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<UserProfile | null>(null);
+  const [profileActionFeedback, setProfileActionFeedback] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [profileActionBusy, setProfileActionBusy] = useState(false);
+  const [dmLockBusy, setDmLockBusy] = useState(false);
   const [copiedInviteCard, setCopiedInviteCard] = useState(false);
   const [emojiReplayByMsg, setEmojiReplayByMsg] = useState<Record<string, number>>({});
   const [pickerHoverKey, setPickerHoverKey] = useState<Record<string, number>>({});
@@ -117,8 +137,23 @@ export function ChatView({
   const lastTypingEmitRef = useRef(0);
 
   useEffect(() => {
+    if (previewMode) return;
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, scopeId]);
+  }, [messages.length, scopeId, previewMode]);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewOpenEmojiPicker !== undefined) {
+      setShowEmojiPicker(previewOpenEmojiPicker);
+    }
+  }, [previewMode, previewOpenEmojiPicker]);
+
+  useEffect(() => {
+    if (!previewMode) return;
+    if (previewComposerText !== undefined) {
+      setComposer(previewComposerText);
+    }
+  }, [previewMode, previewComposerText]);
 
   useEffect(() => {
     setReplyTo(null);
@@ -127,7 +162,13 @@ export function ChatView({
     setSearchQuery('');
     setPendingAttachmentUrl(null);
     setUploadError(null);
+    setProfileActionFeedback(null);
   }, [scopeType, scopeId]);
+
+  useEffect(() => {
+    setProfileActionFeedback(null);
+    setProfileActionBusy(false);
+  }, [selectedProfile?.id]);
 
   const syncComposerHeight = useCallback(() => {
     const el = composerInputRef.current;
@@ -181,10 +222,44 @@ export function ChatView({
     return map;
   }, [members, currentUser]);
 
+  const friendByUserId = useMemo(() => {
+    const map = new Map<string, FriendRelation>();
+    for (const rel of friends) {
+      map.set(rel.user.id, rel);
+    }
+    return map;
+  }, [friends]);
+
   const liveSelectedProfile = useMemo(
     () => (selectedProfile ? liveMemberMap.get(selectedProfile.id) ?? selectedProfile : null),
     [selectedProfile, liveMemberMap]
   );
+
+  const liveSelectedRelation = useMemo(
+    () => (liveSelectedProfile ? friendByUserId.get(liveSelectedProfile.id) : undefined),
+    [liveSelectedProfile, friendByUserId]
+  );
+
+  const dmPeer = useMemo(
+    () =>
+      scopeType === 'dm' && dm && !dm.isGroup
+        ? dm.participants.find((p) => p.id !== currentUser.id) ?? null
+        : null,
+    [scopeType, dm, currentUser.id]
+  );
+
+  const dmPeerRelation = useMemo(
+    () => (dmPeer ? friendByUserId.get(dmPeer.id) : undefined),
+    [dmPeer, friendByUserId]
+  );
+
+  const isDmLockedByFriendship =
+    !previewMode &&
+    scopeType === 'dm' &&
+    Boolean(dm && !dm.isGroup) &&
+    friendsLoaded &&
+    Boolean(dmPeer) &&
+    dmPeerRelation?.state !== 'accepted';
 
   const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
   const onlineMembers = useMemo(
@@ -254,6 +329,7 @@ export function ChatView({
       : null;
     const replyId = replyTo?.id ?? null;
     setReplyTo(null);
+    if (previewMode) return;
     soundEngine.playMessageSend();
     try {
       await api.sendMessage({
@@ -269,7 +345,7 @@ export function ChatView({
       setJustSent(false);
       setComposer(content);
       setPendingAttachmentUrl(attachmentUrl);
-      setUploadError(err instanceof Error ? err.message : 'Failed to send message.');
+      setUploadError(formatAppError(err, locale));
     }
   };
 
@@ -918,6 +994,67 @@ export function ChatView({
             />
 
             <div className="relative">
+              {isDmLockedByFriendship && dmPeer ? (
+                <div className="rounded-lg bg-[#202026] border border-[#2D2D36] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#F2F3F5]">
+                      {dmPeerRelation?.state === 'pending_incoming'
+                        ? t(locale, 'dmLockedIncomingDesc', { username: dmPeer.username })
+                        : dmPeerRelation?.state === 'pending_outgoing'
+                        ? t(locale, 'dmLockedPendingDesc')
+                        : dmPeerRelation?.state === 'blocked'
+                        ? t(locale, 'blocked')
+                        : t(locale, 'dmLockedNoneDesc', { username: dmPeer.username })}
+                    </p>
+                  </div>
+
+                  {dmPeerRelation?.state === 'pending_incoming' && onAcceptFriendRequest && (
+                    <button
+                      type="button"
+                      disabled={dmLockBusy}
+                      onClick={async () => {
+                        setUploadError(null);
+                        setDmLockBusy(true);
+                        try {
+                          await onAcceptFriendRequest(dmPeerRelation.id);
+                          soundEngine.playMessageSend();
+                        } catch (err) {
+                          setUploadError(formatAppError(err, locale));
+                        } finally {
+                          setDmLockBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#23A55A] hover:bg-[#1E8E4C] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      {t(locale, 'acceptRequest')}
+                    </button>
+                  )}
+
+                  {!dmPeerRelation && (
+                    <button
+                      type="button"
+                      disabled={dmLockBusy}
+                      onClick={async () => {
+                        setUploadError(null);
+                        setDmLockBusy(true);
+                        try {
+                          await onSendFriendRequestByHandle(dmPeer.username);
+                          soundEngine.playFriendRequest();
+                        } catch (err) {
+                          setUploadError(formatAppError(err, locale));
+                        } finally {
+                          setDmLockBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      {t(locale, 'addFriend')}
+                    </button>
+                  )}
+                </div>
+              ) : (
               <motion.form
                 onSubmit={handleSend}
                 animate={{
@@ -1053,6 +1190,7 @@ export function ChatView({
                   </AnimatePresence>
                 </div>
               </motion.form>
+              )}
             </div>
           </div>
         </div>
@@ -1148,6 +1286,9 @@ export function ChatView({
                 user={liveSelectedProfile}
                 locale={locale}
                 isSelf={liveSelectedProfile.id === currentUser.id}
+                friendState={previewMode ? undefined : liveSelectedRelation?.state ?? 'none'}
+                actionFeedback={profileActionFeedback}
+                actionBusy={profileActionBusy}
                 onClose={() => setSelectedProfile(null)}
                 onEditProfile={
                   onOpenUserSettings
@@ -1159,16 +1300,67 @@ export function ChatView({
                 }
                 onMessage={async () => {
                   const id = liveSelectedProfile.id;
-                  setSelectedProfile(null);
-                  await onStartDmWithUser(id);
+                  setProfileActionFeedback(null);
+                  setProfileActionBusy(true);
+                  try {
+                    await onStartDmWithUser(id);
+                    setSelectedProfile(null);
+                  } catch (err) {
+                    setProfileActionFeedback({
+                      kind: 'err',
+                      text: formatAppError(err, locale),
+                    });
+                  } finally {
+                    setProfileActionBusy(false);
+                  }
                 }}
+                onAcceptFriend={
+                  liveSelectedRelation?.state === 'pending_incoming' && onAcceptFriendRequest
+                    ? async () => {
+                        setProfileActionFeedback(null);
+                        setProfileActionBusy(true);
+                        try {
+                          await onAcceptFriendRequest(liveSelectedRelation.id);
+                          soundEngine.playMessageSend();
+                          setProfileActionFeedback({
+                            kind: 'ok',
+                            text:
+                              locale === 'tr'
+                                ? 'Arkadaşlık isteği kabul edildi!'
+                                : 'Friend request accepted!',
+                          });
+                        } catch (err) {
+                          setProfileActionFeedback({
+                            kind: 'err',
+                            text: formatAppError(err, locale),
+                          });
+                        } finally {
+                          setProfileActionBusy(false);
+                        }
+                      }
+                    : undefined
+                }
                 onAddFriend={async () => {
+                  setProfileActionFeedback(null);
+                  setProfileActionBusy(true);
                   try {
                     await onSendFriendRequestByHandle(liveSelectedProfile.username);
-                  } catch {
-                    // Already friends or pending
+                    soundEngine.playFriendRequest();
+                    setProfileActionFeedback({
+                      kind: 'ok',
+                      text:
+                        locale === 'tr'
+                          ? 'Arkadaşlık isteği gönderildi!'
+                          : 'Friend request sent!',
+                    });
+                  } catch (err) {
+                    setProfileActionFeedback({
+                      kind: 'err',
+                      text: formatAppError(err, locale),
+                    });
+                  } finally {
+                    setProfileActionBusy(false);
                   }
-                  setSelectedProfile(null);
                 }}
               />
             </motion.div>

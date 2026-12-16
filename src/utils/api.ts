@@ -679,7 +679,7 @@ export const api = {
     const uid = requireUid();
     const parsed = parseFriendHandle(handle);
     if (!parsed) {
-      throw new Error('Enter a valid username (e.g. alexsmith or alexsmith#1234).');
+      throw new Error('INVALID_HANDLE');
     }
 
     let usernameSnap;
@@ -689,17 +689,17 @@ export const api = {
       handleFirestoreError(error, OperationType.GET, `usernames/${parsed.username}`);
     }
     if (!usernameSnap.exists()) {
-      throw new Error('No Realms user found with that username.');
+      throw new Error('USER_NOT_FOUND');
     }
 
     const targetData = usernameSnap.data() as Record<string, unknown>;
     if (parsed.tag && String(targetData.tag) !== parsed.tag) {
-      throw new Error('Username tag did not match.');
+      throw new Error('TAG_MISMATCH');
     }
 
     const targetId = String(targetData.uid);
     if (targetId === uid) {
-      throw new Error('You cannot add yourself as a friend.');
+      throw new Error('SELF_FRIEND');
     }
 
     const participantIds = [uid, targetId].sort();
@@ -716,19 +716,23 @@ export const api = {
     if (existingSnap.exists()) {
       const existing = existingSnap.data() as Record<string, unknown>;
       if (existing.state === 'blocked') {
-        throw new Error('Cannot send request to a blocked user.');
+        throw new Error('USER_BLOCKED');
       }
       if (existing.state === 'accepted') {
-        throw new Error('You are already friends with this user.');
+        throw new Error('ALREADY_FRIENDS');
       }
       if (existing.requesterId === uid) {
-        throw new Error('Friend request already sent.');
+        throw new Error('REQUEST_ALREADY_SENT');
       }
-      await updateDoc(relRef, {
-        state: 'accepted',
-        blockedBy: null,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(relRef, {
+          state: 'accepted',
+          blockedBy: null,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `friends/${relationId}`);
+      }
       return { ok: true, autoAccepted: true };
     }
 
@@ -771,8 +775,8 @@ export const api = {
     const participantIds = [uid, targetUserId].sort();
     const relationId = participantIds.join('__');
     const relRef = doc(db, 'friends', relationId);
-    const snap = await getDoc(relRef);
     try {
+      const snap = await getDoc(relRef);
       if (snap.exists()) {
         await updateDoc(relRef, {
           state: 'blocked',
@@ -903,6 +907,30 @@ export const api = {
       throw new Error('Select at least one user.');
     }
 
+    // Require accepted friendship with every participant before starting a DM or Group DM
+    for (const otherId of uniqueOthers) {
+      const relationId = [uid, otherId].sort().join('__');
+      let relSnap;
+      try {
+        relSnap = await getDoc(doc(db, 'friends', relationId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, `friends/${relationId}`);
+      }
+      if (!relSnap.exists()) {
+        throw new Error('DM_REQUIRES_FRIEND');
+      }
+      const relState = String(relSnap.data()?.state ?? '');
+      if (relState === 'pending') {
+        throw new Error('DM_REQUIRES_FRIEND_PENDING');
+      }
+      if (relState === 'blocked') {
+        throw new Error('DM_BLOCKED');
+      }
+      if (relState !== 'accepted') {
+        throw new Error('DM_REQUIRES_FRIEND');
+      }
+    }
+
     const isGroup = uniqueOthers.length > 1 || Boolean(payload.forceGroup);
     const allParticipants = [uid, ...uniqueOthers].slice(0, 20);
     const sortedParticipants = [...allParticipants].sort();
@@ -912,7 +940,12 @@ export const api = {
     const dmRef = doc(db, 'dms', dmId);
 
     if (!isGroup) {
-      const existingSnap = await getDoc(dmRef);
+      let existingSnap;
+      try {
+        existingSnap = await getDoc(dmRef);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, `dms/${dmId}`);
+      }
       if (existingSnap.exists()) {
         const d = existingSnap.data() as Record<string, unknown>;
         const profiles = await fetchPublicProfiles(allParticipants);
@@ -922,7 +955,9 @@ export const api = {
             isGroup: false,
             name: null,
             ownerId: null,
-            participants: allParticipants.map((id) => profiles.get(id)!).filter(Boolean),
+            participants: allParticipants
+              .map((id) => profiles.get(id) ?? profileCache.get(id))
+              .filter(Boolean) as UserProfile[],
             lastMessageAt: typeof d.lastMessageAt === 'number' ? d.lastMessageAt : Date.now(),
             lastMessagePreview:
               typeof d.lastMessagePreview === 'string' ? d.lastMessagePreview : null,
@@ -963,7 +998,9 @@ export const api = {
         isGroup,
         name: groupName,
         ownerId: isGroup ? uid : null,
-        participants: allParticipants.map((id) => profiles.get(id)!).filter(Boolean),
+        participants: allParticipants
+          .map((id) => profiles.get(id) ?? profileCache.get(id))
+          .filter(Boolean) as UserProfile[],
         lastMessageAt: nowMs,
         lastMessagePreview: null,
         unreadCount: 0,
@@ -1739,6 +1776,46 @@ export const api = {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+
+    if (payload.scopeType === 'dm') {
+      let dmSnap;
+      try {
+        dmSnap = await getDoc(doc(db, 'dms', payload.scopeId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, `dms/${payload.scopeId}`);
+      }
+      if (!dmSnap.exists()) {
+        throw new Error('DM_REQUIRES_FRIEND');
+      }
+      const dmData = dmSnap.data() as Record<string, unknown>;
+      if (!dmData.isGroup) {
+        const pIds = Array.isArray(dmData.participantIds) ? dmData.participantIds.map(String) : [];
+        const otherId = pIds.find((id) => id !== uid);
+        if (!otherId) {
+          throw new Error('DM_REQUIRES_FRIEND');
+        }
+        const relationId = [uid, otherId].sort().join('__');
+        let relSnap;
+        try {
+          relSnap = await getDoc(doc(db, 'friends', relationId));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.GET, `friends/${relationId}`);
+        }
+        if (!relSnap.exists()) {
+          throw new Error('DM_REQUIRES_FRIEND');
+        }
+        const relState = String(relSnap.data()?.state ?? '');
+        if (relState === 'pending') {
+          throw new Error('DM_REQUIRES_FRIEND_PENDING');
+        }
+        if (relState === 'blocked') {
+          throw new Error('DM_BLOCKED');
+        }
+        if (relState !== 'accepted') {
+          throw new Error('DM_REQUIRES_FRIEND');
+        }
+      }
+    }
 
     try {
       if (payload.scopeType === 'dm') {

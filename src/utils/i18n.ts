@@ -119,6 +119,13 @@ const translations = {
     completeProfileTitle: 'Kullanıcı Adını Belirle',
     completeProfileDesc: 'Arkadaşlarının seni Realms üzerinde bulabilmesi için benzersiz bir @kullanıcıadı seç.',
     completeSetup: 'Hesabı Tamamla',
+    requestSent: 'İstek Gönderildi',
+    acceptRequest: 'İsteği Kabul Et',
+    dmRequiresFriendAction: 'Yazışmaya başlamak için önce arkadaşlık isteğinin kabul edilmesi gerekir.',
+    dmLockedPendingDesc: 'Arkadaşlık isteğin kabul edildikten sonra yazışmaya başlayabilirsin.',
+    dmLockedIncomingDesc: '@{username} sana arkadaşlık isteği gönderdi. Yazışmaya başlamak için kabul et.',
+    dmLockedNoneDesc: 'Mesajlaşmaya başlamak için önce @{username} ile arkadaş olmalısın.',
+    dmOnlyFriendsHint: 'DM başlatmak için önce arkadaşlık isteğinin kabul edilmiş olması gerekir.',
   },
   en: {
     signIn: 'Sign In',
@@ -238,6 +245,13 @@ const translations = {
     completeProfileTitle: 'Choose Your Username',
     completeProfileDesc: 'Pick a unique @username so friends can find and add you on Realms.',
     completeSetup: 'Complete Account',
+    requestSent: 'Request Sent',
+    acceptRequest: 'Accept Request',
+    dmRequiresFriendAction: 'Friend request must be accepted before chatting.',
+    dmLockedPendingDesc: 'You can start chatting once your friend request is accepted.',
+    dmLockedIncomingDesc: '@{username} sent you a friend request. Accept it to start chatting.',
+    dmLockedNoneDesc: 'Become friends with @{username} first to start messaging.',
+    dmOnlyFriendsHint: 'Only accepted friends can be added to a DM.',
   },
 } as const;
 

@@ -1,5 +1,5 @@
-import { Edit3, MessageCircle, UserPlus, X } from 'lucide-react';
-import type { LocaleCode, UserProfile } from '../shared/types';
+import { Check, Clock, Edit3, MessageCircle, ShieldBan, UserPlus, X } from 'lucide-react';
+import type { FriendState, LocaleCode, UserProfile } from '../shared/types';
 import { t } from '../utils/i18n';
 import { hexToRgbTuple } from '../utils/upload';
 import { Avatar } from './Avatar';
@@ -8,9 +8,13 @@ interface ProfileCardProps {
   user: UserProfile;
   locale: LocaleCode;
   isSelf?: boolean;
+  friendState?: FriendState | 'none';
+  actionFeedback?: { kind: 'ok' | 'err'; text: string } | null;
+  actionBusy?: boolean;
   pulseKey?: number;
   onMessage?: () => void;
   onAddFriend?: () => void;
+  onAcceptFriend?: () => void;
   onEditProfile?: () => void;
   onClose?: () => void;
 }
@@ -19,9 +23,13 @@ export function ProfileCard({
   user,
   locale,
   isSelf = false,
+  friendState,
+  actionFeedback,
+  actionBusy = false,
   pulseKey,
   onMessage,
   onAddFriend,
+  onAcceptFriend,
   onEditProfile,
   onClose,
 }: ProfileCardProps) {
@@ -32,6 +40,8 @@ export function ProfileCard({
     locale === 'tr' ? 'tr-TR' : 'en-US',
     { month: 'short', day: '2-digit', year: 'numeric' }
   );
+
+  const canMessage = friendState === undefined || friendState === 'accepted';
 
   return (
     <div
@@ -114,25 +124,55 @@ export function ProfileCard({
                 {t(locale, 'editProfile')}
               </button>
             )}
-            {!isSelf && onMessage && (
+            {!isSelf && canMessage && onMessage && (
               <button
                 type="button"
+                disabled={actionBusy}
                 onClick={onMessage}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold shadow-sm transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 {locale === 'tr' ? 'Mesaj' : 'Message'}
               </button>
             )}
-            {!isSelf && onAddFriend && (
+            {!isSelf && friendState === 'pending_incoming' && onAcceptFriend && (
               <button
                 type="button"
+                disabled={actionBusy}
+                onClick={onAcceptFriend}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#23A55A] hover:bg-[#1E8E4C] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {t(locale, 'acceptRequest')}
+              </button>
+            )}
+            {!isSelf && friendState === 'pending_outgoing' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white/75 text-xs font-semibold backdrop-blur-md">
+                <Clock className="w-3.5 h-3.5" />
+                {t(locale, 'requestSent')}
+              </span>
+            )}
+            {!isSelf && friendState === 'blocked' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F23F43]/20 text-[#FA8A8C] text-xs font-semibold">
+                <ShieldBan className="w-3.5 h-3.5" />
+                {t(locale, 'blocked')}
+              </span>
+            )}
+            {!isSelf && (friendState === 'none' || friendState === undefined) && onAddFriend && (
+              <button
+                type="button"
+                disabled={actionBusy}
                 onClick={onAddFriend}
                 title={t(locale, 'sendRequest')}
                 aria-label={t(locale, 'sendRequest')}
-                className="w-8 h-8 rounded-lg bg-white/12 hover:bg-white/20 text-white flex items-center justify-center backdrop-blur-md transition"
+                className={
+                  friendState === 'none'
+                    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition'
+                    : 'w-8 h-8 rounded-lg bg-white/12 hover:bg-white/20 disabled:opacity-60 text-white flex items-center justify-center backdrop-blur-md transition'
+                }
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-3.5 h-3.5" />
+                {friendState === 'none' && <span>{t(locale, 'addFriend')}</span>}
               </button>
             )}
           </div>
@@ -141,6 +181,24 @@ export function ProfileCard({
             {user.displayName}
           </h4>
           <p className="text-xs font-mono text-white/70 mt-0.5">@{user.username}</p>
+
+          {actionFeedback && (
+            <div
+              className={`mt-2.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium border ${
+                actionFeedback.kind === 'ok'
+                  ? 'bg-[#23A55A]/20 border-[#23A55A]/40 text-[#6CF29B]'
+                  : 'bg-[#F23F43]/20 border-[#F23F43]/40 text-[#FA8A8C]'
+              }`}
+            >
+              {actionFeedback.text}
+            </div>
+          )}
+
+          {!isSelf && friendState !== undefined && friendState !== 'accepted' && friendState !== 'blocked' && (
+            <p className="mt-2 text-[11px] text-white/65 leading-snug">
+              {t(locale, 'dmRequiresFriendAction')}
+            </p>
+          )}
 
           <div className="mt-3 rounded-xl bg-black/35 border border-white/10 backdrop-blur-md p-3 space-y-2.5">
             {user.bio && (

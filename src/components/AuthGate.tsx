@@ -5,6 +5,7 @@ import type { LocaleCode, UserProfile } from '../shared/types';
 import { api } from '../utils/api';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
+import { RealmsShowcaseReel } from './RealmsShowcaseReel';
 import { TransparentLogo } from './TransparentLogo';
 
 interface AuthGateProps {
@@ -74,7 +75,6 @@ export function AuthGate({
   const [displayName, setDisplayName] = useState(
     () => pendingProfileSetup?.suggestedDisplayName ?? ''
   );
-  const [mobilePreviewLoaded, setMobilePreviewLoaded] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -207,15 +207,14 @@ export function AuthGate({
             </p>
           </motion.div>
 
-          {/* Right Real Looping Realms UI Capture Showcase (Desktop + Mobile Frame) */}
+          {/* Right Animated Realms Showcase Reel */}
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.45, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             className="lg:col-span-7 relative flex items-center justify-center"
           >
-            <div className="relative w-full max-w-[620px]">
-              {/* Desktop Monitor Frame playing real looping UI capture */}
+            <div className="relative w-full max-w-[640px]">
               <div className="rounded-2xl bg-[#121214] border-[6px] border-[#252A6E] shadow-[0_30px_90px_rgba(0,0,0,0.65)] overflow-hidden">
                 <div className="h-6 bg-[#121214] border-b border-[#1E1F24] px-3 flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
@@ -229,35 +228,10 @@ export function AuthGate({
                   <div className="w-8" />
                 </div>
 
-                <div className="relative bg-[#121214] aspect-[16/10] w-full overflow-hidden">
-                  <video
-                    src="/assets/realms-showcase.webm"
-                    poster="/assets/realms-showcase-poster.png"
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    preload="auto"
-                    aria-label="Realms live interface showcase"
-                    className="w-full h-full object-cover block"
-                  />
+                <div className="relative bg-[#060824] aspect-[16/10] w-full overflow-hidden">
+                  <RealmsShowcaseReel locale={locale} />
                 </div>
               </div>
-
-              {/* Companion Mobile Phone Frame (real mobile UI capture) */}
-              {mobilePreviewLoaded && (
-                <div className="hidden sm:flex flex-col w-[148px] h-[264px] rounded-[22px] bg-[#121214] border-[4px] border-[#292E76] shadow-2xl absolute -bottom-4 -right-3 overflow-hidden">
-                  <div className="h-4 bg-[#121214] flex items-center justify-center shrink-0">
-                    <div className="w-8 h-1 rounded-full bg-[#2B2D31]" />
-                  </div>
-                  <img
-                    src="/assets/realms-mobile-showcase.png"
-                    alt="Realms mobile interface"
-                    onError={() => setMobilePreviewLoaded(false)}
-                    className="w-full flex-1 object-cover object-top"
-                  />
-                </div>
-              )}
             </div>
           </motion.div>
         </div>
