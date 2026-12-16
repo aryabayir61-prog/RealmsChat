@@ -4,15 +4,17 @@ import {
   Check,
   ChevronDown,
   Copy,
+  FolderPlus,
   Hash,
   ListChecks,
   LogOut,
+  Pencil,
   Plus,
   Settings,
   UserPlus,
   Users,
 } from 'lucide-react';
-import type { LocaleCode, Realm, UserProfile } from '../shared/types';
+import type { LocaleCode, Realm, RealmChannel, UserProfile } from '../shared/types';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 
@@ -22,7 +24,9 @@ interface RealmSidebarProps {
   locale: LocaleCode;
   activeChannelId: string | null;
   onSelectChannel: (channelId: string) => void;
-  onOpenCreateChannel: () => void;
+  onOpenCreateChannel: (options?: { defaultCategory?: string; newCategoryMode?: boolean }) => void;
+  onOpenEditChannel?: (channel: RealmChannel) => void;
+  onOpenEditCategory?: (categoryName: string) => void;
   onOpenServerSettings: () => void;
   onToggleMembersPanel: () => void;
   onLeaveRealm: () => void;
@@ -35,6 +39,8 @@ export function RealmSidebar({
   activeChannelId,
   onSelectChannel,
   onOpenCreateChannel,
+  onOpenEditChannel,
+  onOpenEditCategory,
   onOpenServerSettings,
   onToggleMembersPanel,
   onLeaveRealm,
@@ -215,6 +221,17 @@ export function RealmSidebar({
                     <span>{t(locale, 'createChannel')}</span>
                     <Plus className="w-3.5 h-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenCreateChannel({ newCategoryMode: true });
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                  >
+                    <span>{t(locale, 'createCategory')}</span>
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
                 </>
               )}
 
@@ -247,7 +264,7 @@ export function RealmSidebar({
         <div className="space-y-0.5 pb-2 border-b border-[#1E1F24]">
           <button
             type="button"
-            onClick={onOpenCreateChannel}
+            onClick={() => setCollapsedCats({})}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-[13px] font-medium text-[#949BA4] hover:bg-[#1E1E22] hover:text-[#DBDEE1] transition"
           >
             <span className="flex items-center gap-2">
@@ -280,29 +297,49 @@ export function RealmSidebar({
 
           return (
             <div key={catName}>
-              <div className="flex items-center justify-between px-1 mb-1">
+              <div
+                onContextMenu={(e) => {
+                  if (!isOwner || !onOpenEditCategory) return;
+                  e.preventDefault();
+                  onOpenEditCategory(catName);
+                }}
+                className="group flex items-center justify-between px-1 mb-1"
+              >
                 <button
                   type="button"
                   onClick={() =>
                     setCollapsedCats((prev) => ({ ...prev, [catName]: !prev[catName] }))
                   }
-                  className="flex items-center gap-1 text-[11px] font-semibold text-[#949BA4] hover:text-[#DBDEE1] transition"
+                  className="flex-1 min-w-0 flex items-center gap-1 text-[11px] font-semibold text-[#949BA4] hover:text-[#DBDEE1] transition text-left"
                 >
                   <ChevronDown
-                    className={`w-3 h-3 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                    className={`w-3 h-3 shrink-0 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
                   />
-                  <span>{displayCat}</span>
+                  <span className="truncate">{displayCat}</span>
                 </button>
                 {isOwner && (
-                  <button
-                    type="button"
-                    onClick={onOpenCreateChannel}
-                    title={t(locale, 'createChannel')}
-                    aria-label={t(locale, 'createChannel')}
-                    className="text-[#949BA4] hover:text-white p-0.5 rounded transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onOpenEditCategory && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditCategory(catName)}
+                        title={t(locale, 'editCategory')}
+                        aria-label={t(locale, 'editCategory')}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-[#949BA4] hover:text-white p-0.5 rounded transition"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateChannel({ defaultCategory: catName })}
+                      title={t(locale, 'createChannel')}
+                      aria-label={t(locale, 'createChannel')}
+                      className="text-[#949BA4] hover:text-white p-0.5 rounded transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -311,22 +348,45 @@ export function RealmSidebar({
                   {chList.map((ch) => {
                     const isActive = activeChannelId === ch.id;
                     return (
-                      <button
+                      <div
                         key={ch.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playUiTick();
-                          onSelectChannel(ch.id);
+                        onContextMenu={(e) => {
+                          if (!isOwner || !onOpenEditChannel) return;
+                          e.preventDefault();
+                          onOpenEditChannel(ch);
                         }}
-                        className={`group w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[14px] transition ${
+                        className={`group flex items-center rounded-md transition ${
                           isActive
                             ? 'bg-[#27272C] text-white font-medium'
                             : 'text-[#949BA4] hover:bg-[#1E1E22] hover:text-[#DBDEE1]'
                         }`}
                       >
-                        <Hash className="w-4 h-4 shrink-0 text-[#80848E]" />
-                        <span className="truncate">{ch.name}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiTick();
+                            onSelectChannel(ch.id);
+                          }}
+                          className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 text-[14px] text-left"
+                        >
+                          <Hash className="w-4 h-4 shrink-0 text-[#80848E]" />
+                          <span className="truncate">{ch.name}</span>
+                        </button>
+                        {isOwner && onOpenEditChannel && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenEditChannel(ch);
+                            }}
+                            title={t(locale, 'editChannel')}
+                            aria-label={t(locale, 'editChannel')}
+                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 mr-1.5 p-1 rounded text-[#949BA4] hover:text-white transition shrink-0"
+                          >
+                            <Settings className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

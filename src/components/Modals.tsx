@@ -21,8 +21,8 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { DMThread, LocaleCode, Realm, SoundPack, UserProfile } from '../shared/types';
-import { AVATAR_PALETTE, getInitials } from '../shared/validation';
+import type { DMThread, LocaleCode, Realm, RealmChannel, SoundPack, UserProfile } from '../shared/types';
+import { AVATAR_PALETTE, getInitials, sanitizeChannelSlug } from '../shared/validation';
 import { api } from '../utils/api';
 import { formatAppError } from '../utils/errors';
 import { t } from '../utils/i18n';
@@ -1256,35 +1256,62 @@ export function CreateGroupDmModal({
 /* 5. Create Text Channel Modal (Strictly Text Channels Only)                 */
 /* -------------------------------------------------------------------------- */
 
+function formatCategoryLabel(cat: string, locale: LocaleCode): string {
+  if (cat === 'Text Channels') return t(locale, 'textChannels');
+  if (cat === 'Rooms') return t(locale, 'roomsCategory');
+  return cat;
+}
+
 export function CreateChannelModal({
   realmId,
+  existingCategories,
+  defaultCategory,
+  initialNewCategory = false,
   locale,
   onClose,
   onCreated,
 }: {
   realmId: string;
+  existingCategories: string[];
+  defaultCategory?: string;
+  initialNewCategory?: boolean;
   locale: LocaleCode;
   onClose: () => void;
   onCreated: (realm: Realm, channelId: string) => Promise<void> | void;
 }) {
+  const categoryOptions = useMemo(() => {
+    const base = existingCategories.length > 0 ? existingCategories : ['Text Channels'];
+    return Array.from(new Set(base));
+  }, [existingCategories]);
+
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
-  const [category, setCategory] = useState<'Text Channels' | 'Rooms'>('Text Channels');
+  const [selectedCat, setSelectedCat] = useState<string>(() =>
+    initialNewCategory ? '__new__' : defaultCategory || categoryOptions[0] || 'Text Channels'
+  );
+  const [customCategory, setCustomCategory] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const resolvedCategory = selectedCat === '__new__' ? customCategory.trim() : selectedCat;
+  const slugPreview = sanitizeChannelSlug(name);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !resolvedCategory) return;
+    setError(null);
     setSaving(true);
     try {
       const res = await api.createChannel(realmId, {
         name,
         type: 'text',
         topic,
-        category,
+        category: resolvedCategory,
       });
       soundEngine.playMessageSend();
       await onCreated(res.realm, res.channelId);
+    } catch (err) {
+      setError(formatAppError(err, locale));
     } finally {
       setSaving(false);
     }
@@ -1306,50 +1333,49 @@ export function CreateChannelModal({
         className="w-full max-w-md rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6"
       >
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-white">{t(locale, 'createChannel')}</h3>
+          <h3 className="text-lg font-bold text-white">
+            {initialNewCategory ? t(locale, 'createCategory') : t(locale, 'createChannel')}
+          </h3>
           <button type="button" onClick={onClose} className="text-[#949BA4] hover:text-white">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="rounded-lg bg-[#222228] border border-[#5865F2] px-3 py-2.5 flex items-center gap-3">
-            <Hash className="w-5 h-5 text-[#949BA4]" />
-            <div>
-              <p className="text-sm font-semibold text-white">{t(locale, 'textChannels')}</p>
-              <p className="text-xs text-[#949BA4]">
-                {locale === 'tr'
-                  ? 'Mesajlar, tepkiler ve sabitlenmiş içerikler gönder.'
-                  : 'Send messages, reactions, and pinned posts.'}
-              </p>
-            </div>
-          </div>
-
           <div>
             <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
-              {locale === 'tr' ? 'Kategori' : 'Category'}
+              {t(locale, 'categoryLabel')}
             </label>
-            <div className="grid grid-cols-2 gap-2">
-              {(['Text Channels', 'Rooms'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                    category === cat
-                      ? 'bg-[#5865F2]/20 border-[#5865F2] text-white'
-                      : 'bg-[#121214] border-[#2B2B32] text-[#949BA4]'
-                  }`}
-                >
-                  {cat === 'Text Channels' ? t(locale, 'textChannels') : t(locale, 'roomsCategory')}
-                </button>
+            <select
+              value={selectedCat}
+              onChange={(e) => setSelectedCat(e.target.value)}
+              className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+            >
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {formatCategoryLabel(cat, locale)}
+                </option>
               ))}
-            </div>
+              <option value="__new__">{t(locale, 'newCategoryOption')}</option>
+            </select>
+
+            {selectedCat === '__new__' && (
+              <input
+                type="text"
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                maxLength={40}
+                placeholder={t(locale, 'newCategoryPlaceholder')}
+                required
+                autoFocus
+                className="mt-2 w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+              />
+            )}
           </div>
 
           <div>
             <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
-              {locale === 'tr' ? 'Kanal Adı' : 'Channel Name'}
+              {t(locale, 'channelNameLabel')}
             </label>
             <div className="relative">
               <Hash className="w-4 h-4 text-[#80848E] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1357,34 +1383,492 @@ export function CreateChannelModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="new-channel"
+                placeholder="yeni-kanal"
+                maxLength={40}
                 required
+                autoFocus={!initialNewCategory}
                 className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] pl-8 pr-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
               />
             </div>
+            {slugPreview && slugPreview !== name.trim() && (
+              <p className="mt-1 text-[11px] text-[#949BA4]">#{slugPreview}</p>
+            )}
           </div>
 
           <div>
             <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
-              {locale === 'tr' ? 'Konu (İsteğe bağlı)' : 'Topic (Optional)'}
+              {t(locale, 'channelTopicLabel')}
             </label>
             <input
               type="text"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              maxLength={140}
+              maxLength={180}
+              className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving || !slugPreview || !resolvedCategory}
+            className="w-full rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white font-semibold py-2.5 text-sm transition"
+          >
+            {saving ? '...' : t(locale, 'createChannel')}
+          </button>
+        </form>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 5b. Edit / Delete Channel Modal                                            */
+/* -------------------------------------------------------------------------- */
+
+export function EditChannelModal({
+  realm,
+  channel,
+  locale,
+  onClose,
+  onUpdated,
+}: {
+  realm: Realm;
+  channel: RealmChannel;
+  locale: LocaleCode;
+  onClose: () => void;
+  onUpdated: (realm: Realm) => Promise<void> | void;
+}) {
+  const categoryOptions = useMemo(() => {
+    const cats = realm.channels.map((c) => c.category || 'Text Channels');
+    if (channel.category) cats.push(channel.category);
+    return Array.from(new Set(cats));
+  }, [realm.channels, channel.category]);
+
+  const [name, setName] = useState(channel.name);
+  const [topic, setTopic] = useState(channel.topic);
+  const [selectedCat, setSelectedCat] = useState<string>(channel.category || 'Text Channels');
+  const [customCategory, setCustomCategory] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const resolvedCategory = selectedCat === '__new__' ? customCategory.trim() : selectedCat;
+  const slugPreview = sanitizeChannelSlug(name);
+  const canDelete = realm.channels.length > 1;
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!slugPreview || !resolvedCategory) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const res = await api.updateChannel(realm.id, channel.id, {
+        name,
+        topic,
+        category: resolvedCategory,
+      });
+      soundEngine.playUiTick();
+      await onUpdated(res.realm);
+      onClose();
+    } catch (err) {
+      setError(formatAppError(err, locale));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!canDelete) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      const res = await api.deleteChannel(realm.id, channel.id);
+      soundEngine.playUiTick();
+      await onUpdated(res.realm);
+      onClose();
+    } catch (err) {
+      setError(formatAppError(err, locale));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.96 }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-bold text-white flex items-center gap-2">
+            <Hash className="w-4 h-4 text-[#949BA4]" />
+            <span className="truncate">{channel.name}</span>
+          </h3>
+          <button type="button" onClick={onClose} className="text-[#949BA4] hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSave} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+              {t(locale, 'channelNameLabel')}
+            </label>
+            <div className="relative">
+              <Hash className="w-4 h-4 text-[#80848E] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={40}
+                required
+                className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] pl-8 pr-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+              />
+            </div>
+            {slugPreview && slugPreview !== name.trim() && (
+              <p className="mt-1 text-[11px] text-[#949BA4]">#{slugPreview}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+              {t(locale, 'channelTopicLabel')}
+            </label>
+            <input
+              type="text"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              maxLength={180}
+              className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+              {t(locale, 'categoryLabel')}
+            </label>
+            <select
+              value={selectedCat}
+              onChange={(e) => setSelectedCat(e.target.value)}
+              className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+            >
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {formatCategoryLabel(cat, locale)}
+                </option>
+              ))}
+              <option value="__new__">{t(locale, 'newCategoryOption')}</option>
+            </select>
+
+            {selectedCat === '__new__' && (
+              <input
+                type="text"
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                maxLength={40}
+                placeholder={t(locale, 'newCategoryPlaceholder')}
+                required
+                className="mt-2 w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+              />
+            )}
+          </div>
+
+          {error && (
+            <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving || deleting || !slugPreview || !resolvedCategory}
+            className="w-full rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white font-semibold py-2.5 text-sm transition"
+          >
+            {saving ? '...' : t(locale, 'saveChanges')}
+          </button>
+        </form>
+
+        <div className="mt-5 pt-4 border-t border-[#26262C]">
+          {!canDelete ? (
+            <p className="text-xs text-[#80848E]">{t(locale, 'lastChannelWarning')}</p>
+          ) : confirmDelete ? (
+            <div className="space-y-2.5">
+              <p className="text-xs text-[#FA8A8C]">{t(locale, 'deleteChannelConfirm')}</p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleDelete}
+                  className="flex-1 rounded-lg bg-[#F23F43] hover:bg-[#DA373C] disabled:opacity-50 text-white font-semibold py-2 text-xs transition"
+                >
+                  {deleting ? '...' : t(locale, 'confirmDelete')}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(false)}
+                  className="flex-1 rounded-lg bg-[#27272C] hover:bg-[#313138] text-[#DBDEE1] font-semibold py-2 text-xs transition"
+                >
+                  {t(locale, 'cancel')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="w-full flex items-center justify-center gap-2 rounded-lg border border-[#F23F43]/35 bg-[#F23F43]/10 hover:bg-[#F23F43]/20 text-[#FA8A8C] font-semibold py-2 text-xs transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{t(locale, 'deleteChannel')}</span>
+            </button>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 5c. Edit / Delete Category Modal                                           */
+/* -------------------------------------------------------------------------- */
+
+export function CategoryModal({
+  realm,
+  categoryName,
+  locale,
+  onClose,
+  onUpdated,
+}: {
+  realm: Realm;
+  categoryName: string;
+  locale: LocaleCode;
+  onClose: () => void;
+  onUpdated: (realm: Realm) => Promise<void> | void;
+}) {
+  const initialDisplay = formatCategoryLabel(categoryName, locale);
+  const [newName, setNewName] = useState(initialDisplay);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<'move' | 'delete-channels' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const catChannels = useMemo(
+    () => realm.channels.filter((c) => (c.category || 'Text Channels') === categoryName),
+    [realm.channels, categoryName]
+  );
+
+  const moveTargets = useMemo(() => {
+    const others = Array.from(
+      new Set(
+        realm.channels
+          .map((c) => c.category || 'Text Channels')
+          .filter((c) => c !== categoryName)
+      )
+    );
+    if (others.length > 0) return others;
+    return categoryName !== 'Text Channels' ? ['Text Channels'] : [];
+  }, [realm.channels, categoryName]);
+
+  const [targetCategory, setTargetCategory] = useState<string>(() => moveTargets[0] ?? '');
+
+  useEffect(() => {
+    if (moveTargets.length > 0 && !moveTargets.includes(targetCategory)) {
+      setTargetCategory(moveTargets[0]);
+    }
+  }, [moveTargets, targetCategory]);
+
+  const canDeleteWithChannels = realm.channels.length - catChannels.length >= 1;
+  const canMoveChannels = moveTargets.length > 0;
+
+  const handleRename = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const res = await api.renameCategory(realm.id, categoryName, trimmed);
+      soundEngine.playUiTick();
+      await onUpdated(res.realm);
+      onClose();
+    } catch (err) {
+      setError(formatAppError(err, locale));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCategory = async (mode: 'move' | 'delete-channels') => {
+    setError(null);
+    setDeleting(true);
+    try {
+      const res = await api.deleteCategory(
+        realm.id,
+        categoryName,
+        mode,
+        mode === 'move' ? targetCategory : undefined
+      );
+      soundEngine.playUiTick();
+      await onUpdated(res.realm);
+      onClose();
+    } catch (err) {
+      setError(formatAppError(err, locale));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.96 }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-bold text-white truncate">{t(locale, 'editCategory')}</h3>
+          <button type="button" onClick={onClose} className="text-[#949BA4] hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleRename} className="space-y-3">
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+              {t(locale, 'categoryName')}
+            </label>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              maxLength={40}
+              required
+              autoFocus
               className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
             />
           </div>
 
           <button
             type="submit"
-            disabled={saving || !name.trim()}
+            disabled={saving || deleting || !newName.trim()}
             className="w-full rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white font-semibold py-2.5 text-sm transition"
           >
-            {t(locale, 'createChannel')}
+            {saving ? '...' : t(locale, 'saveChanges')}
           </button>
         </form>
+
+        <div className="mt-5 pt-4 border-t border-[#26262C] space-y-2.5">
+          <p className="text-xs font-bold uppercase text-[#949BA4]">{t(locale, 'deleteCategory')}</p>
+
+          {error && (
+            <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+              {error}
+            </div>
+          )}
+
+          {deleteConfirm ? (
+            <div className="rounded-lg bg-[#121214] border border-[#2B2B32] p-3 space-y-2.5">
+              <p className="text-xs text-[#DBDEE1]">
+                {deleteConfirm === 'move'
+                  ? locale === 'tr'
+                    ? `${catChannels.length} kanal "${formatCategoryLabel(targetCategory, locale)}" kategorisine taşınacak ve bu kategori kaldırılacak.`
+                    : `${catChannels.length} channel(s) will move to "${formatCategoryLabel(targetCategory, locale)}" and this category will be removed.`
+                  : locale === 'tr'
+                  ? `Bu kategori ve içindeki ${catChannels.length} kanal kalıcı olarak silinecek.`
+                  : `This category and its ${catChannels.length} channel(s) will be permanently deleted.`}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => handleDeleteCategory(deleteConfirm)}
+                  className="flex-1 rounded-lg bg-[#F23F43] hover:bg-[#DA373C] disabled:opacity-50 text-white font-semibold py-2 text-xs transition"
+                >
+                  {deleting ? '...' : t(locale, 'confirmDelete')}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteConfirm(null)}
+                  className="flex-1 rounded-lg bg-[#27272C] hover:bg-[#313138] text-[#DBDEE1] font-semibold py-2 text-xs transition"
+                >
+                  {t(locale, 'cancel')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {canMoveChannels ? (
+                <div className="space-y-1.5">
+                  {moveTargets.length > 1 && (
+                    <select
+                      value={targetCategory}
+                      onChange={(e) => setTargetCategory(e.target.value)}
+                      aria-label={t(locale, 'targetCategoryLabel')}
+                      className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-1.5 text-xs text-[#DBDEE1] outline-none focus:border-[#5865F2]"
+                    >
+                      {moveTargets.map((cat) => (
+                        <option key={cat} value={cat}>
+                          → {formatCategoryLabel(cat, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirm('move')}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-[#2B2B32] bg-[#121214] hover:bg-[#1E1E24] text-xs font-medium text-[#DBDEE1] transition"
+                  >
+                    <span>{t(locale, 'deleteCategoryMoveChannels')}</span>
+                    <span className="text-[11px] text-[#949BA4] truncate max-w-[110px]">
+                      → {formatCategoryLabel(targetCategory, locale)}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#80848E]">{t(locale, 'noTargetCategoryNote')}</p>
+              )}
+
+              {canDeleteWithChannels ? (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm('delete-channels')}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg border border-[#F23F43]/35 bg-[#F23F43]/10 hover:bg-[#F23F43]/20 text-[#FA8A8C] font-semibold py-2 text-xs transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t(locale, 'deleteCategoryWithChannels')}</span>
+                </button>
+              ) : (
+                <p className="text-[11px] text-[#80848E]">{t(locale, 'lastChannelWarning')}</p>
+              )}
+            </div>
+          )}
+        </div>
       </motion.div>
     </motion.div>
   );

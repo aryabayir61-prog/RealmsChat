@@ -9,6 +9,7 @@ import type {
   FriendRelation,
   LocaleCode,
   Realm,
+  RealmChannel,
   UserProfile,
   UserStatus,
 } from './shared/types';
@@ -25,9 +26,11 @@ import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
 import { TransparentLogo } from './components/TransparentLogo';
 import {
+  CategoryModal,
   CreateChannelModal,
   CreateGroupDmModal,
   DiscoverRealmsModal,
+  EditChannelModal,
   QuickSwitcherModal,
   RealmModal,
   ServerSettingsModal,
@@ -41,7 +44,9 @@ type ModalState =
   | { type: 'discover-realms' }
   | { type: 'server-settings'; realmId: string }
   | { type: 'create-dm' }
-  | { type: 'create-channel'; realmId: string }
+  | { type: 'create-channel'; realmId: string; defaultCategory?: string; newCategoryMode?: boolean }
+  | { type: 'edit-channel'; realmId: string; channel: RealmChannel }
+  | { type: 'edit-category'; realmId: string; categoryName: string }
   | { type: 'quick-switcher' }
   | { type: 'settings' };
 
@@ -597,8 +602,19 @@ export default function App() {
                       setActiveChannelByRealm((prev) => ({ ...prev, [activeRealm.id]: channelId }));
                       setMobileNavOpen(false);
                     }}
-                    onOpenCreateChannel={() =>
-                      setModal({ type: 'create-channel', realmId: activeRealm.id })
+                    onOpenCreateChannel={(opts) =>
+                      setModal({
+                        type: 'create-channel',
+                        realmId: activeRealm.id,
+                        defaultCategory: opts?.defaultCategory,
+                        newCategoryMode: opts?.newCategoryMode,
+                      })
+                    }
+                    onOpenEditChannel={(channel) =>
+                      setModal({ type: 'edit-channel', realmId: activeRealm.id, channel })
+                    }
+                    onOpenEditCategory={(categoryName) =>
+                      setModal({ type: 'edit-category', realmId: activeRealm.id, categoryName })
                     }
                     onOpenServerSettings={() =>
                       setModal({ type: 'server-settings', realmId: activeRealm.id })
@@ -762,6 +778,13 @@ export default function App() {
               {modal?.type === 'create-channel' && (
                 <CreateChannelModal
                   realmId={modal.realmId}
+                  existingCategories={
+                    realms
+                      .find((r) => r.id === modal.realmId)
+                      ?.channels.map((c) => c.category || 'Text Channels') ?? ['Text Channels']
+                  }
+                  defaultCategory={modal.defaultCategory}
+                  initialNewCategory={modal.newCategoryMode}
                   locale={locale}
                   onClose={() => setModal(null)}
                   onCreated={async (realm, channelId) => {
@@ -771,6 +794,38 @@ export default function App() {
                   }}
                 />
               )}
+
+              {modal?.type === 'edit-channel' && (() => {
+                const targetRealm = realms.find((r) => r.id === modal.realmId);
+                if (!targetRealm) return null;
+                return (
+                  <EditChannelModal
+                    realm={targetRealm}
+                    channel={modal.channel}
+                    locale={locale}
+                    onClose={() => setModal(null)}
+                    onUpdated={async () => {
+                      await refreshRealms();
+                    }}
+                  />
+                );
+              })()}
+
+              {modal?.type === 'edit-category' && (() => {
+                const targetRealm = realms.find((r) => r.id === modal.realmId);
+                if (!targetRealm) return null;
+                return (
+                  <CategoryModal
+                    realm={targetRealm}
+                    categoryName={modal.categoryName}
+                    locale={locale}
+                    onClose={() => setModal(null)}
+                    onUpdated={async () => {
+                      await refreshRealms();
+                    }}
+                  />
+                );
+              })()}
 
               {modal?.type === 'quick-switcher' && (
                 <QuickSwitcherModal

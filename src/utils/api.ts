@@ -1558,7 +1558,7 @@ export const api = {
   ): Promise<{ realm: Realm; channelId: string }> => {
     requireUid();
     const slug = sanitizeChannelSlug(payload.name);
-    if (!slug) throw new Error('Channel name must contain letters or numbers.');
+    if (!slug) throw new Error('INVALID_CHANNEL_NAME');
 
     const channelId = crypto.randomUUID();
     const existingChannels = await getDocs(
@@ -1592,6 +1592,195 @@ export const api = {
     const realm = await hydrateRealm(realmId);
     if (!realm) throw new Error('Realm not found.');
     return { realm, channelId };
+  },
+
+  updateChannel: async (
+    realmId: string,
+    channelId: string,
+    payload: {
+      name?: string;
+      topic?: string;
+      category?: string;
+      position?: number;
+    }
+  ): Promise<{ realm: Realm }> => {
+    requireUid();
+    const patch: Record<string, unknown> = {};
+
+    if (typeof payload.name === 'string') {
+      const slug = sanitizeChannelSlug(payload.name);
+      if (!slug) throw new Error('INVALID_CHANNEL_NAME');
+      patch.name = slug;
+    }
+    if (typeof payload.topic === 'string') {
+      patch.topic = payload.topic.trim().slice(0, 180);
+    }
+    if (typeof payload.category === 'string') {
+      const trimmedCat = payload.category.trim().slice(0, 40);
+      if (!trimmedCat) throw new Error('INVALID_CATEGORY_NAME');
+      patch.category = trimmedCat;
+    }
+    if (typeof payload.position === 'number' && Number.isFinite(payload.position)) {
+      patch.position = Math.max(0, Math.min(1000, Math.round(payload.position)));
+    }
+
+    if (Object.keys(patch).length > 0) {
+      try {
+        await updateDoc(doc(db, 'realms', realmId, 'channels', channelId), patch);
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.UPDATE,
+          `realms/${realmId}/channels/${channelId}`
+        );
+      }
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  deleteChannel: async (realmId: string, channelId: string): Promise<{ ok: true; realm: Realm }> => {
+    requireUid();
+    let existingChannels;
+    try {
+      existingChannels = await getDocs(
+        query(collection(db, 'realms', realmId, 'channels'), limit(50))
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `realms/${realmId}/channels`);
+    }
+
+    if (existingChannels.size <= 1) {
+      throw new Error('LAST_CHANNEL_CANNOT_DELETE');
+    }
+
+    try {
+      await deleteDoc(doc(db, 'realms', realmId, 'channels', channelId));
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `realms/${realmId}/channels/${channelId}`
+      );
+    }
+
+    channelToRealmMap.delete(channelId);
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { ok: true, realm };
+  },
+
+  renameCategory: async (
+    realmId: string,
+    oldCategory: string,
+    newCategory: string
+  ): Promise<{ realm: Realm }> => {
+    requireUid();
+    const trimmed = newCategory.trim().slice(0, 40);
+    if (!trimmed) throw new Error('INVALID_CATEGORY_NAME');
+
+    if (trimmed === oldCategory) {
+      const realm = await hydrateRealm(realmId);
+      if (!realm) throw new Error('Realm not found.');
+      return { realm };
+    }
+
+    let existingChannels;
+    try {
+      existingChannels = await getDocs(
+        query(collection(db, 'realms', realmId, 'channels'), limit(50))
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `realms/${realmId}/channels`);
+    }
+
+    const matching = existingChannels.docs.filter(
+      (d) => ((d.data().category as string) || 'Text Channels') === oldCategory
+    );
+
+    if (matching.length > 0) {
+      const batch = writeBatch(db);
+      for (const chDoc of matching) {
+        batch.update(chDoc.ref, { category: trimmed });
+      }
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `realms/${realmId}/channels`);
+      }
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  deleteCategory: async (
+    realmId: string,
+    categoryName: string,
+    mode: 'move' | 'delete-channels',
+    targetCategory?: string
+  ): Promise<{ realm: Realm }> => {
+    requireUid();
+    let existingChannels;
+    try {
+      existingChannels = await getDocs(
+        query(collection(db, 'realms', realmId, 'channels'), limit(50))
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `realms/${realmId}/channels`);
+    }
+
+    const matching = existingChannels.docs.filter(
+      (d) => ((d.data().category as string) || 'Text Channels') === categoryName
+    );
+    const others = existingChannels.docs.filter(
+      (d) => ((d.data().category as string) || 'Text Channels') !== categoryName
+    );
+
+    if (matching.length > 0) {
+      const batch = writeBatch(db);
+      if (mode === 'delete-channels') {
+        if (others.length < 1) {
+          throw new Error('LAST_CHANNEL_CANNOT_DELETE');
+        }
+        for (const chDoc of matching) {
+          batch.delete(chDoc.ref);
+          channelToRealmMap.delete(chDoc.id);
+        }
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `realms/${realmId}/channels`);
+        }
+      } else {
+        const cleanedTarget = targetCategory?.trim().slice(0, 40);
+        let dest = cleanedTarget && cleanedTarget !== categoryName ? cleanedTarget : '';
+        if (!dest && others.length > 0) {
+          dest = ((others[0].data().category as string) || 'Text Channels').slice(0, 40);
+        }
+        if (!dest && categoryName !== 'Text Channels') {
+          dest = 'Text Channels';
+        }
+        if (!dest || dest === categoryName) {
+          throw new Error('CATEGORY_NO_TARGET');
+        }
+        for (const chDoc of matching) {
+          batch.update(chDoc.ref, { category: dest });
+        }
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `realms/${realmId}/channels`);
+        }
+      }
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
   },
 
   leaveRealm: async (realmId: string) => {

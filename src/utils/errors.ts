@@ -41,6 +41,22 @@ const ERROR_MESSAGES: Record<string, { tr: string; en: string }> = {
     tr: 'Geçerli bir kullanıcı adı gir (ör. kullaniciadi veya @kullaniciadi).',
     en: 'Enter a valid username (e.g. alexsmith or @alexsmith).',
   },
+  INVALID_CHANNEL_NAME: {
+    tr: 'Kanal adı en az bir harf veya rakam içermelidir.',
+    en: 'Channel name must contain letters or numbers.',
+  },
+  INVALID_CATEGORY_NAME: {
+    tr: 'Kategori adı 1-40 karakter arasında olmalıdır.',
+    en: 'Category name must be between 1 and 40 characters.',
+  },
+  LAST_CHANNEL_CANNOT_DELETE: {
+    tr: 'Sunucudaki son kanal silinemez. En az bir kanal kalmalıdır.',
+    en: 'Cannot delete the last channel in a server.',
+  },
+  CATEGORY_NO_TARGET: {
+    tr: 'Kanalları taşımak için başka bir kategori seçin.',
+    en: 'Choose another category to move channels into.',
+  },
 };
 
 export function formatAppError(err: unknown, locale: LocaleCode): string {

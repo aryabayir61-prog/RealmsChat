@@ -51,9 +51,26 @@ export function parseFriendHandle(raw: string): { username: string; tag: string 
   };
 }
 
+const TR_CHAR_MAP: Record<string, string> = {
+  ç: 'c',
+  Ç: 'c',
+  ğ: 'g',
+  Ğ: 'g',
+  ı: 'i',
+  I: 'i',
+  İ: 'i',
+  ö: 'o',
+  Ö: 'o',
+  ş: 's',
+  Ş: 's',
+  ü: 'u',
+  Ü: 'u',
+};
+
 export function sanitizeChannelSlug(raw: string): string {
   return raw
     .trim()
+    .replace(/[çÇğĞıIİöÖşŞüÜ]/g, (ch) => TR_CHAR_MAP[ch] ?? ch)
     .toLowerCase()
     .replace(/[^a-z0-9\s-_]/g, '')
     .replace(/[\s_]+/g, '-')
