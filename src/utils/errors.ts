@@ -57,6 +57,14 @@ const ERROR_MESSAGES: Record<string, { tr: string; en: string }> = {
     tr: 'Kanalları taşımak için başka bir kategori seçin.',
     en: 'Choose another category to move channels into.',
   },
+  INVALID_ROLE_NAME: {
+    tr: 'Rol adı 1-32 karakter arasında olmalıdır.',
+    en: 'Role name must be between 1 and 32 characters.',
+  },
+  CANNOT_KICK_OWNER: {
+    tr: 'Sunucu sahibi sunucudan çıkarılamaz.',
+    en: 'The server owner cannot be kicked.',
+  },
 };
 
 export function formatAppError(err: unknown, locale: LocaleCode): string {

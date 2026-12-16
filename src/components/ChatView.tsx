@@ -40,6 +40,7 @@ import type {
   RealmChannel,
   UserProfile,
 } from '../shared/types';
+import { getMemberTopRole, hasRealmPermission } from '../shared/permissions';
 import { formatMessageTimestamp, shouldGroupMessage } from '../shared/validation';
 import { api } from '../utils/api';
 import { formatAppError } from '../utils/errors';
@@ -379,6 +380,14 @@ export function ChatView({
       : t(locale, 'typeMessageDm', { name: title });
 
   const isGeneralChannel = scopeType === 'channel' && channel?.name === 'general' && realm;
+  const canManageMessages =
+    scopeType === 'channel' && realm
+      ? hasRealmPermission(realm, currentUser.id, 'manageMessages')
+      : false;
+  const canManageServer =
+    scopeType === 'channel' && realm
+      ? hasRealmPermission(realm, currentUser.id, 'manageServer')
+      : false;
 
   return (
     <div
@@ -550,7 +559,7 @@ export function ChatView({
                     )}
                   </button>
 
-                  {realm.ownerId === currentUser.id && onOpenServerSettings && (
+                  {canManageServer && onOpenServerSettings && (
                     <button
                       type="button"
                       onClick={onOpenServerSettings}
@@ -620,8 +629,11 @@ export function ChatView({
                 const prev = filteredMessages[idx - 1];
                 const grouped = shouldGroupMessage(prev, msg);
                 const isMine = msg.authorId === currentUser.id;
+                const canDeleteMsg = isMine || canManageMessages;
                 const isEditing = editingMsg?.id === msg.id;
                 const liveAuthor = liveMemberMap.get(msg.authorId) ?? msg.author;
+                const topRole =
+                  scopeType === 'channel' && realm ? getMemberTopRole(realm, msg.authorId) : null;
 
                 if (msg.isSystem) {
                   return (
@@ -726,7 +738,7 @@ export function ChatView({
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {isMine && (
+                        {canDeleteMsg && (
                           <button
                             type="button"
                             onClick={() => api.deleteMessage(msg.id)}
@@ -774,6 +786,7 @@ export function ChatView({
                             <button
                               type="button"
                               onClick={() => setSelectedProfile(liveAuthor)}
+                              style={topRole ? { color: topRole.color } : undefined}
                               className="text-[14px] font-semibold text-[#F2F3F5] hover:underline"
                             >
                               {liveAuthor.displayName}
@@ -1204,30 +1217,38 @@ export function ChatView({
                   {t(locale, 'online')} — {onlineMembers.length}
                 </p>
                 <div className="space-y-0.5">
-                  {onlineMembers.map((m) => (
-                    <motion.div
-                      key={m.id}
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProfile(m)}
-                        className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                  {onlineMembers.map((m) => {
+                    const topRole =
+                      scopeType === 'channel' && realm ? getMemberTopRole(realm, m.id) : null;
+                    return (
+                      <motion.div
+                        key={m.id}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                       >
-                        <Avatar user={m} size="sm" borderColor="#161619" />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] font-medium text-[#DBDEE1] truncate">
-                            {m.displayName}
-                          </p>
-                          {m.bio && (
-                            <p className="text-[11px] text-[#80848E] truncate">{m.bio}</p>
-                          )}
-                        </div>
-                      </button>
-                    </motion.div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProfile(m)}
+                          className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                        >
+                          <Avatar user={m} size="sm" borderColor="#161619" />
+                          <div className="min-w-0 flex-1">
+                            <p
+                              title={topRole?.name}
+                              style={topRole ? { color: topRole.color } : undefined}
+                              className="text-[13px] font-medium text-[#DBDEE1] truncate"
+                            >
+                              {m.displayName}
+                            </p>
+                            {m.bio && (
+                              <p className="text-[11px] text-[#80848E] truncate">{m.bio}</p>
+                            )}
+                          </div>
+                        </button>
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1238,27 +1259,35 @@ export function ChatView({
                   {t(locale, 'statusOffline')} — {offlineMembers.length}
                 </p>
                 <div className="space-y-0.5 opacity-60">
-                  {offlineMembers.map((m) => (
-                    <motion.div
-                      key={m.id}
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProfile(m)}
-                        className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                  {offlineMembers.map((m) => {
+                    const topRole =
+                      scopeType === 'channel' && realm ? getMemberTopRole(realm, m.id) : null;
+                    return (
+                      <motion.div
+                        key={m.id}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                       >
-                        <Avatar user={m} size="sm" borderColor="#161619" />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] font-medium text-[#949BA4] truncate">
-                            {m.displayName}
-                          </p>
-                        </div>
-                      </button>
-                    </motion.div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProfile(m)}
+                          className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#222228] transition text-left"
+                        >
+                          <Avatar user={m} size="sm" borderColor="#161619" />
+                          <div className="min-w-0 flex-1">
+                            <p
+                              title={topRole?.name}
+                              style={topRole ? { color: topRole.color } : undefined}
+                              className="text-[13px] font-medium text-[#949BA4] truncate"
+                            >
+                              {m.displayName}
+                            </p>
+                          </div>
+                        </button>
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </div>
             )}

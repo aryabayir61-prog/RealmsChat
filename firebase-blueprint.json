@@ -163,9 +163,26 @@
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "roleIds": { "type": "array" },
+        "permissions": { "type": "array" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "role", "joinedAt"]
+    },
+    "RealmRole": {
+      "title": "RealmRole",
+      "description": "Custom permission role inside a Realm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "realmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "color": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "position": { "type": "number" },
+        "permissions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "realmId", "name", "color", "position", "permissions", "createdAt"]
     },
     "RealmChannel": {
       "title": "RealmChannel",
@@ -276,6 +293,10 @@
     "/realms/{realmId}/members/{userId}": {
       "schema": { "$ref": "#/entities/RealmMember" },
       "description": "Members belonging to a Realm."
+    },
+    "/realms/{realmId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RealmRole" },
+      "description": "Custom roles and permissions belonging to a Realm."
     },
     "/realms/{realmId}/channels/{channelId}": {
       "schema": { "$ref": "#/entities/RealmChannel" },

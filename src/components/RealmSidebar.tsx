@@ -14,6 +14,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { hasRealmPermission } from '../shared/permissions';
 import type { LocaleCode, Realm, RealmChannel, UserProfile } from '../shared/types';
 import { t } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
@@ -50,7 +51,11 @@ export function RealmSidebar({
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const isOwner = realm.ownerId === user.id;
+  const canManageChannels = hasRealmPermission(realm, user.id, 'manageChannels');
+  const canOpenSettings =
+    hasRealmPermission(realm, user.id, 'manageServer') ||
+    hasRealmPermission(realm, user.id, 'manageRoles') ||
+    hasRealmPermission(realm, user.id, 'kickMembers');
   const prevRealmIdRef = useRef<string>(realm.id);
   const prevMemberIdsRef = useRef<string[]>(realm.members.map((m) => m.userId));
 
@@ -197,19 +202,21 @@ export function RealmSidebar({
                 )}
               </button>
 
-              {isOwner && (
+              {canOpenSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenServerSettings();
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
+                >
+                  <span>{t(locale, 'serverSettings')}</span>
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {canManageChannels && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenServerSettings();
-                    }}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs font-medium text-[#DBDEE1] hover:bg-[#27272D] transition"
-                  >
-                    <span>{t(locale, 'serverSettings')}</span>
-                    <Settings className="w-3.5 h-3.5" />
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -299,7 +306,7 @@ export function RealmSidebar({
             <div key={catName}>
               <div
                 onContextMenu={(e) => {
-                  if (!isOwner || !onOpenEditCategory) return;
+                  if (!canManageChannels || !onOpenEditCategory) return;
                   e.preventDefault();
                   onOpenEditCategory(catName);
                 }}
@@ -317,7 +324,7 @@ export function RealmSidebar({
                   />
                   <span className="truncate">{displayCat}</span>
                 </button>
-                {isOwner && (
+                {canManageChannels && (
                   <div className="flex items-center gap-0.5 shrink-0">
                     {onOpenEditCategory && (
                       <button
@@ -351,7 +358,7 @@ export function RealmSidebar({
                       <div
                         key={ch.id}
                         onContextMenu={(e) => {
-                          if (!isOwner || !onOpenEditChannel) return;
+                          if (!canManageChannels || !onOpenEditChannel) return;
                           e.preventDefault();
                           onOpenEditChannel(ch);
                         }}
@@ -372,7 +379,7 @@ export function RealmSidebar({
                           <Hash className="w-4 h-4 shrink-0 text-[#80848E]" />
                           <span className="truncate">{ch.name}</span>
                         </button>
-                        {isOwner && onOpenEditChannel && (
+                        {canManageChannels && onOpenEditChannel && (
                           <button
                             type="button"
                             onClick={(e) => {

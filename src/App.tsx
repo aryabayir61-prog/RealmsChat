@@ -752,6 +752,7 @@ export default function App() {
               {modal?.type === 'server-settings' && activeRealm && (
                 <ServerSettingsModal
                   realm={activeRealm}
+                  currentUserId={user.id}
                   locale={locale}
                   onClose={() => setModal(null)}
                   onUpdated={async () => {

@@ -52,6 +52,12 @@ service cloud.firestore {
       );
     }
 
+    function isValidRealmPermissionsList(perms) {
+      return perms is list &&
+        perms.size() <= 10 &&
+        perms.hasOnly(['manageChannels', 'manageRoles', 'manageServer', 'manageMessages', 'kickMembers']);
+    }
+
     // --- Validation Blueprints (Pillar 2) ---
     function isValidUsernameReservation(data, username) {
       return data.keys().hasAll(['uid', 'username', 'tag', 'createdAt']) &&
@@ -182,10 +188,28 @@ service cloud.firestore {
 
     function isValidRealmMember(data, userId) {
       return data.keys().hasAll(['userId', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['userId', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['userId', 'role', 'roleIds', 'permissions', 'joinedAt']) &&
         data.userId is string && data.userId == userId &&
         data.role in ['owner', 'admin', 'member'] &&
+        (!('roleIds' in data) || (
+          data.roleIds is list &&
+          data.roleIds.size() <= 20 &&
+          (data.roleIds.size() == 0 || data.roleIds[0] is string)
+        )) &&
+        (!('permissions' in data) || isValidRealmPermissionsList(data.permissions)) &&
         data.joinedAt is timestamp;
+    }
+
+    function isValidRealmRole(data, realmId, roleId) {
+      return data.keys().hasAll(['id', 'realmId', 'name', 'color', 'position', 'permissions', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'realmId', 'name', 'color', 'position', 'permissions', 'createdAt']) &&
+        data.id is string && data.id == roleId &&
+        data.realmId is string && data.realmId == realmId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 32 &&
+        isValidHexColor(data.color) &&
+        data.position is number && data.position >= 0 && data.position <= 1000 &&
+        isValidRealmPermissionsList(data.permissions) &&
+        data.createdAt is timestamp;
     }
 
     function isValidChannel(data, realmId, channelId) {
@@ -284,12 +308,24 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid));
     }
 
+    function realmMemberDoc(realmId) {
+      return get(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid)).data;
+    }
+
     function realmMemberRole(realmId) {
-      return get(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid)).data.role;
+      return realmMemberDoc(realmId).role;
     }
 
     function isRealmOwner(realmId) {
       return isRealmMember(realmId) && realmMemberRole(realmId) == 'owner';
+    }
+
+    function hasRealmPermission(realmId, perm) {
+      return isRealmOwner(realmId) || (
+        isRealmMember(realmId) &&
+        ('permissions' in realmMemberDoc(realmId)) &&
+        perm in realmMemberDoc(realmId).permissions
+      );
     }
 
     // --- Healthcheck probe ---
@@ -507,7 +543,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Realms (Servers), Members, Channels & Channel Messages ---
+    // --- Realms (Servers), Members, Roles, Channels & Channel Messages ---
     match /realms/{realmId} {
       allow get: if isVerified() && isValidId(realmId);
       allow list: if isVerified() && resource.data.isPublic == true;
@@ -520,7 +556,7 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/realms/$(realmId)/members/$(request.auth.uid));
       allow update: if isVerified() &&
         isValidId(realmId) &&
-        isRealmOwner(realmId) &&
+        hasRealmPermission(realmId, 'manageServer') &&
         isValidRealm(incoming(), realmId) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
@@ -539,6 +575,8 @@ service cloud.firestore {
           isValidId(realmId) &&
           isValidId(userId) &&
           isValidRealmMember(incoming(), userId) &&
+          (!('roleIds' in incoming()) || incoming().roleIds.size() == 0) &&
+          (!('permissions' in incoming()) || incoming().permissions.size() == 0) &&
           incoming().joinedAt == request.time &&
           (
             (incoming().role == 'owner' &&
@@ -547,11 +585,52 @@ service cloud.firestore {
              exists(/databases/$(database)/documents/realms/$(realmId)) &&
              existsAfter(/databases/$(database)/documents/users_private/$(userId)/realms/$(realmId)))
           );
-        allow update: if false;
+        allow update: if isVerified() &&
+          isValidId(realmId) &&
+          isValidId(userId) &&
+          isValidRealmMember(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['roleIds', 'permissions']) &&
+          (
+            isRealmOwner(realmId) ||
+            (hasRealmPermission(realmId, 'manageRoles') &&
+             userId != get(/databases/$(database)/documents/realms/$(realmId)).data.ownerId)
+          );
         allow delete: if isVerified() &&
           isValidId(realmId) &&
           isValidId(userId) &&
-          (isOwner(userId) || isRealmOwner(realmId));
+          (
+            isOwner(userId) ||
+            (isRealmOwner(realmId) && userId != request.auth.uid) ||
+            (hasRealmPermission(realmId, 'kickMembers') &&
+             userId != get(/databases/$(database)/documents/realms/$(realmId)).data.ownerId)
+          );
+      }
+
+      match /roles/{roleId} {
+        allow get: if isVerified() && isValidId(realmId) && isValidId(roleId) && isRealmMember(realmId);
+        allow list: if isVerified() && isValidId(realmId) && isRealmMember(realmId);
+        allow create: if isVerified() &&
+          isValidId(realmId) &&
+          isValidId(roleId) &&
+          hasRealmPermission(realmId, 'manageRoles') &&
+          isValidRealmRole(incoming(), realmId, roleId) &&
+          incoming().createdAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(realmId) &&
+          isValidId(roleId) &&
+          hasRealmPermission(realmId, 'manageRoles') &&
+          isValidRealmRole(incoming(), realmId, roleId) &&
+          incoming().id == existing().id &&
+          incoming().realmId == existing().realmId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'permissions']);
+        allow delete: if isVerified() &&
+          isValidId(realmId) &&
+          isValidId(roleId) &&
+          hasRealmPermission(realmId, 'manageRoles');
       }
 
       match /channels/{channelId} {
@@ -562,18 +641,21 @@ service cloud.firestore {
           isValidId(channelId) &&
           isValidChannel(incoming(), realmId, channelId) &&
           incoming().createdAt == request.time &&
-          (isRealmOwner(realmId) ||
+          (hasRealmPermission(realmId, 'manageChannels') ||
            getAfter(/databases/$(database)/documents/realms/$(realmId)).data.ownerId == request.auth.uid);
         allow update: if isVerified() &&
           isValidId(realmId) &&
           isValidId(channelId) &&
-          isRealmOwner(realmId) &&
+          hasRealmPermission(realmId, 'manageChannels') &&
           isValidChannel(incoming(), realmId, channelId) &&
           incoming().id == existing().id &&
           incoming().realmId == existing().realmId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'topic', 'category', 'position']);
-        allow delete: if isVerified() && isValidId(realmId) && isValidId(channelId) && isRealmOwner(realmId);
+        allow delete: if isVerified() &&
+          isValidId(realmId) &&
+          isValidId(channelId) &&
+          hasRealmPermission(realmId, 'manageChannels');
 
         match /typing/{userId} {
           allow get: if isVerified() && isValidId(realmId) && isValidId(channelId) && isValidId(userId) && isRealmMember(realmId);
@@ -631,7 +713,7 @@ service cloud.firestore {
             isValidId(channelId) &&
             isValidId(messageId) &&
             isRealmMember(realmId) &&
-            (existing().authorId == request.auth.uid || isRealmOwner(realmId));
+            (existing().authorId == request.auth.uid || hasRealmPermission(realmId, 'manageMessages'));
         }
       }
     }

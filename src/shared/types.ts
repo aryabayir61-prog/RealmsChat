@@ -44,9 +44,28 @@ export interface RealmChannel {
   position: number;
 }
 
+export type RealmPermission =
+  | 'manageChannels'
+  | 'manageRoles'
+  | 'manageServer'
+  | 'manageMessages'
+  | 'kickMembers';
+
+export interface RealmRole {
+  id: string;
+  realmId: string;
+  name: string;
+  color: string;
+  position: number;
+  permissions: RealmPermission[];
+  createdAt: number;
+}
+
 export interface RealmMember {
   userId: string;
   role: 'owner' | 'admin' | 'member';
+  roleIds?: string[];
+  permissions?: RealmPermission[];
   user: UserProfile;
 }
 
@@ -62,6 +81,7 @@ export interface Realm {
   createdAt: number;
   channels: RealmChannel[];
   members: RealmMember[];
+  roles?: RealmRole[];
 }
 
 export interface DMThread {

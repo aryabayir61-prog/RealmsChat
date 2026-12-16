@@ -29,10 +29,17 @@ import type {
   Realm,
   RealmChannel,
   RealmMember,
+  RealmPermission,
+  RealmRole,
   SoundPack,
   UserProfile,
   UserStatus,
 } from '../shared/types';
+import {
+  computePermissionsForRoleIds,
+  ROLE_COLOR_PALETTE,
+  sanitizeRolePermissions,
+} from '../shared/permissions';
 import {
   AVATAR_PALETTE,
   isValidHexColor,
@@ -321,10 +328,12 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
   const r = realmSnap.data() as Record<string, unknown>;
   let channelsSnap;
   let membersSnap;
+  let rolesSnap;
   try {
-    [channelsSnap, membersSnap] = await Promise.all([
+    [channelsSnap, membersSnap, rolesSnap] = await Promise.all([
       getDocs(query(collection(db, 'realms', realmId, 'channels'), orderBy('position', 'asc'), limit(50))),
       getDocs(query(collection(db, 'realms', realmId, 'members'), limit(100))),
+      getDocs(query(collection(db, 'realms', realmId, 'roles'), orderBy('position', 'asc'), limit(50))),
     ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `${realmPath}/channels`);
@@ -345,6 +354,19 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
     };
   });
 
+  const roles: RealmRole[] = rolesSnap.docs.map((d) => {
+    const rd = d.data() as Record<string, unknown>;
+    return {
+      id: String(rd.id ?? d.id),
+      realmId,
+      name: String(rd.name ?? 'Role'),
+      color: typeof rd.color === 'string' && isValidHexColor(rd.color) ? rd.color : '#99AAB5',
+      position: typeof rd.position === 'number' ? rd.position : 0,
+      permissions: sanitizeRolePermissions(rd.permissions),
+      createdAt: toMillis(rd.createdAt),
+    };
+  });
+
   const memberDocs = membersSnap.docs.map((d) => d.data() as Record<string, unknown>);
   const profiles = await fetchPublicProfiles(memberDocs.map((m) => String(m.userId ?? '')));
 
@@ -353,6 +375,8 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
     const roleRaw = String(m.role ?? 'member');
     const role: RealmMember['role'] =
       roleRaw === 'owner' || roleRaw === 'admin' ? roleRaw : 'member';
+    const roleIds = Array.isArray(m.roleIds) ? m.roleIds.map(String) : [];
+    const permissions = sanitizeRolePermissions(m.permissions);
     const user =
       profiles.get(uid) ?? {
         id: uid,
@@ -371,7 +395,7 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
         soundPack: 'obsidian',
         createdAt: Date.now(),
       };
-    return { userId: uid, role, user };
+    return { userId: uid, role, roleIds, permissions, user };
   });
 
   return {
@@ -386,6 +410,7 @@ async function hydrateRealm(realmId: string): Promise<Realm | null> {
     createdAt: toMillis(r.createdAt),
     channels,
     members,
+    roles,
   };
 }
 
@@ -1207,26 +1232,33 @@ export const api = {
         const unsubs: Unsubscribe[] = [];
 
         unsubs.push(
-          onSnapshot(doc(db, 'realms', realmId), (snap) => {
-            if (!snap.exists()) return;
-            const r = snap.data() as Record<string, unknown>;
-            const prev = realmsMap.get(realmId);
-            realmsMap.set(realmId, {
-              id: String(r.id ?? realmId),
-              name: String(r.name ?? 'Realm'),
-              iconColor: typeof r.iconColor === 'string' ? r.iconColor : '#5865F2',
-              iconUrl: typeof r.iconUrl === 'string' ? r.iconUrl : null,
-              bannerUrl: typeof r.bannerUrl === 'string' ? r.bannerUrl : null,
-              inviteCode: String(r.inviteCode ?? ''),
-              ownerId: String(r.ownerId ?? ''),
-              isPublic: typeof r.isPublic === 'boolean' ? r.isPublic : true,
-              createdAt: toMillis(r.createdAt),
-              channels: prev?.channels ?? [],
-              members: prev?.members ?? [],
-            });
-            syncProfileWatcher();
-            emit();
-          })
+          onSnapshot(
+            doc(db, 'realms', realmId),
+            (snap) => {
+              if (!snap.exists()) return;
+              const r = snap.data() as Record<string, unknown>;
+              const prev = realmsMap.get(realmId);
+              realmsMap.set(realmId, {
+                id: String(r.id ?? realmId),
+                name: String(r.name ?? 'Realm'),
+                iconColor: typeof r.iconColor === 'string' ? r.iconColor : '#5865F2',
+                iconUrl: typeof r.iconUrl === 'string' ? r.iconUrl : null,
+                bannerUrl: typeof r.bannerUrl === 'string' ? r.bannerUrl : null,
+                inviteCode: String(r.inviteCode ?? ''),
+                ownerId: String(r.ownerId ?? ''),
+                isPublic: typeof r.isPublic === 'boolean' ? r.isPublic : true,
+                createdAt: toMillis(r.createdAt),
+                channels: prev?.channels ?? [],
+                members: prev?.members ?? [],
+                roles: prev?.roles ?? [],
+              });
+              syncProfileWatcher();
+              emit();
+            },
+            () => {
+              // Ignore transient realm doc errors
+            }
+          )
         );
 
         unsubs.push(
@@ -1252,6 +1284,37 @@ export const api = {
                 realmsMap.set(realmId, { ...prev, channels });
                 emit();
               }
+            },
+            () => {
+              // Ignore if member was removed/kicked
+            }
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'realms', realmId, 'roles'), orderBy('position', 'asc'), limit(50)),
+            (snap) => {
+              const roles: RealmRole[] = snap.docs.map((d) => {
+                const rd = d.data() as Record<string, unknown>;
+                return {
+                  id: String(rd.id ?? d.id),
+                  realmId,
+                  name: String(rd.name ?? 'Role'),
+                  color: typeof rd.color === 'string' && isValidHexColor(rd.color) ? rd.color : '#99AAB5',
+                  position: typeof rd.position === 'number' ? rd.position : 0,
+                  permissions: sanitizeRolePermissions(rd.permissions),
+                  createdAt: toMillis(rd.createdAt),
+                };
+              });
+              const prev = realmsMap.get(realmId);
+              if (prev) {
+                realmsMap.set(realmId, { ...prev, roles });
+                emit();
+              }
+            },
+            () => {
+              // Ignore if member was removed/kicked
             }
           )
         );
@@ -1261,12 +1324,20 @@ export const api = {
             query(collection(db, 'realms', realmId, 'members'), limit(100)),
             async (snap) => {
               const memberDocs = snap.docs.map((d) => d.data() as Record<string, unknown>);
+              if (!memberDocs.some((m) => String(m.userId ?? '') === uid)) {
+                realmsMap.delete(realmId);
+                emit();
+                void deleteDoc(doc(db, 'users_private', uid, 'realms', realmId)).catch(() => {});
+                return;
+              }
               const profiles = await fetchPublicProfiles(memberDocs.map((m) => String(m.userId ?? '')));
               const members: RealmMember[] = memberDocs.map((m) => {
                 const mUid = String(m.userId ?? '');
                 const roleRaw = String(m.role ?? 'member');
                 const role: RealmMember['role'] =
                   roleRaw === 'owner' || roleRaw === 'admin' ? roleRaw : 'member';
+                const roleIds = Array.isArray(m.roleIds) ? m.roleIds.map(String) : [];
+                const permissions = sanitizeRolePermissions(m.permissions);
                 const user =
                   profiles.get(mUid) ?? {
                     id: mUid,
@@ -1285,7 +1356,7 @@ export const api = {
                     soundPack: 'obsidian',
                     createdAt: Date.now(),
                   };
-                return { userId: mUid, role, user };
+                return { userId: mUid, role, roleIds, permissions, user };
               });
               const prev = realmsMap.get(realmId);
               if (prev) {
@@ -1293,6 +1364,11 @@ export const api = {
                 syncProfileWatcher();
                 emit();
               }
+            },
+            () => {
+              realmsMap.delete(realmId);
+              emit();
+              void deleteDoc(doc(db, 'users_private', uid, 'realms', realmId)).catch(() => {});
             }
           )
         );
@@ -1778,6 +1854,241 @@ export const api = {
       }
     }
 
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  createRole: async (
+    realmId: string,
+    payload: {
+      name: string;
+      color?: string;
+      permissions?: RealmPermission[];
+    }
+  ): Promise<{ realm: Realm; roleId: string }> => {
+    requireUid();
+    const trimmed = payload.name.trim().slice(0, 32);
+    if (!trimmed) throw new Error('INVALID_ROLE_NAME');
+
+    const color =
+      payload.color && isValidHexColor(payload.color) ? payload.color : ROLE_COLOR_PALETTE[0];
+    const permissions = sanitizeRolePermissions(payload.permissions);
+
+    let existingRoles;
+    try {
+      existingRoles = await getDocs(query(collection(db, 'realms', realmId, 'roles'), limit(50)));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `realms/${realmId}/roles`);
+    }
+
+    const roleId = crypto.randomUUID();
+    const position = Math.min(1000, existingRoles.size);
+
+    try {
+      await setDoc(doc(db, 'realms', realmId, 'roles', roleId), {
+        id: roleId,
+        realmId,
+        name: trimmed,
+        color,
+        position,
+        permissions,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `realms/${realmId}/roles/${roleId}`);
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm, roleId };
+  },
+
+  updateRole: async (
+    realmId: string,
+    roleId: string,
+    payload: {
+      name?: string;
+      color?: string;
+      position?: number;
+      permissions?: RealmPermission[];
+    }
+  ): Promise<{ realm: Realm }> => {
+    requireUid();
+    const patch: Record<string, unknown> = {};
+
+    if (typeof payload.name === 'string') {
+      const trimmed = payload.name.trim().slice(0, 32);
+      if (!trimmed) throw new Error('INVALID_ROLE_NAME');
+      patch.name = trimmed;
+    }
+    if (typeof payload.color === 'string' && isValidHexColor(payload.color)) {
+      patch.color = payload.color;
+    }
+    if (typeof payload.position === 'number' && Number.isFinite(payload.position)) {
+      patch.position = Math.max(0, Math.min(1000, Math.round(payload.position)));
+    }
+    let nextPermissions: RealmPermission[] | undefined;
+    if (Array.isArray(payload.permissions)) {
+      nextPermissions = sanitizeRolePermissions(payload.permissions);
+      patch.permissions = nextPermissions;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      try {
+        await updateDoc(doc(db, 'realms', realmId, 'roles', roleId), patch);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `realms/${realmId}/roles/${roleId}`);
+      }
+    }
+
+    if (nextPermissions !== undefined) {
+      const [rolesSnap, membersSnap] = await Promise.all([
+        getDocs(query(collection(db, 'realms', realmId, 'roles'), limit(50))),
+        getDocs(query(collection(db, 'realms', realmId, 'members'), limit(100))),
+      ]);
+      const allRoles: RealmRole[] = rolesSnap.docs.map((d) => {
+        const rd = d.data() as Record<string, unknown>;
+        return {
+          id: String(rd.id ?? d.id),
+          realmId,
+          name: String(rd.name ?? 'Role'),
+          color: typeof rd.color === 'string' ? rd.color : '#99AAB5',
+          position: typeof rd.position === 'number' ? rd.position : 0,
+          permissions: sanitizeRolePermissions(rd.permissions),
+          createdAt: toMillis(rd.createdAt),
+        };
+      });
+
+      const batch = writeBatch(db);
+      let hasUpdates = false;
+      for (const mDoc of membersSnap.docs) {
+        const mData = mDoc.data() as Record<string, unknown>;
+        if (String(mData.role ?? '') === 'owner') continue;
+        const mRoleIds = Array.isArray(mData.roleIds) ? mData.roleIds.map(String) : [];
+        if (mRoleIds.includes(roleId)) {
+          const computed = computePermissionsForRoleIds(mRoleIds, allRoles);
+          batch.update(mDoc.ref, { permissions: computed });
+          hasUpdates = true;
+        }
+      }
+      if (hasUpdates) {
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `realms/${realmId}/members`);
+        }
+      }
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  deleteRole: async (realmId: string, roleId: string): Promise<{ realm: Realm }> => {
+    requireUid();
+    const [rolesSnap, membersSnap] = await Promise.all([
+      getDocs(query(collection(db, 'realms', realmId, 'roles'), limit(50))),
+      getDocs(query(collection(db, 'realms', realmId, 'members'), limit(100))),
+    ]);
+
+    const remainingRoles: RealmRole[] = rolesSnap.docs
+      .filter((d) => d.id !== roleId)
+      .map((d) => {
+        const rd = d.data() as Record<string, unknown>;
+        return {
+          id: String(rd.id ?? d.id),
+          realmId,
+          name: String(rd.name ?? 'Role'),
+          color: typeof rd.color === 'string' ? rd.color : '#99AAB5',
+          position: typeof rd.position === 'number' ? rd.position : 0,
+          permissions: sanitizeRolePermissions(rd.permissions),
+          createdAt: toMillis(rd.createdAt),
+        };
+      });
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'realms', realmId, 'roles', roleId));
+
+    for (const mDoc of membersSnap.docs) {
+      const mData = mDoc.data() as Record<string, unknown>;
+      if (String(mData.role ?? '') === 'owner') continue;
+      const mRoleIds = Array.isArray(mData.roleIds) ? mData.roleIds.map(String) : [];
+      if (mRoleIds.includes(roleId)) {
+        const nextRoleIds = mRoleIds.filter((id) => id !== roleId);
+        const computed = computePermissionsForRoleIds(nextRoleIds, remainingRoles);
+        batch.update(mDoc.ref, { roleIds: nextRoleIds, permissions: computed });
+      }
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `realms/${realmId}/roles/${roleId}`);
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  updateMemberRoles: async (
+    realmId: string,
+    targetUserId: string,
+    roleIds: string[]
+  ): Promise<{ realm: Realm }> => {
+    requireUid();
+    const rolesSnap = await getDocs(query(collection(db, 'realms', realmId, 'roles'), limit(50)));
+    const allRoles: RealmRole[] = rolesSnap.docs.map((d) => {
+      const rd = d.data() as Record<string, unknown>;
+      return {
+        id: String(rd.id ?? d.id),
+        realmId,
+        name: String(rd.name ?? 'Role'),
+        color: typeof rd.color === 'string' ? rd.color : '#99AAB5',
+        position: typeof rd.position === 'number' ? rd.position : 0,
+        permissions: sanitizeRolePermissions(rd.permissions),
+        createdAt: toMillis(rd.createdAt),
+      };
+    });
+    const validIdsSet = new Set(allRoles.map((r) => r.id));
+    const cleanRoleIds = Array.from(new Set(roleIds.filter((id) => validIdsSet.has(id)))).slice(0, 20);
+    const permissions = computePermissionsForRoleIds(cleanRoleIds, allRoles);
+
+    try {
+      await updateDoc(doc(db, 'realms', realmId, 'members', targetUserId), {
+        roleIds: cleanRoleIds,
+        permissions,
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `realms/${realmId}/members/${targetUserId}`
+      );
+    }
+
+    const realm = await hydrateRealm(realmId);
+    if (!realm) throw new Error('Realm not found.');
+    return { realm };
+  },
+
+  kickMember: async (realmId: string, targetUserId: string): Promise<{ realm: Realm }> => {
+    requireUid();
+    const realmSnap = await getDoc(doc(db, 'realms', realmId));
+    if (realmSnap.exists() && String(realmSnap.data().ownerId ?? '') === targetUserId) {
+      throw new Error('CANNOT_KICK_OWNER');
+    }
+    try {
+      await deleteDoc(doc(db, 'realms', realmId, 'members', targetUserId));
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `realms/${realmId}/members/${targetUserId}`
+      );
+    }
     const realm = await hydrateRealm(realmId);
     if (!realm) throw new Error('Realm not found.');
     return { realm };

@@ -14,14 +14,30 @@ import {
   ImagePlus,
   Loader2,
   LogOut,
+  Plus,
   Search,
   Sparkles,
   Trash2,
+  UserMinus,
   Users,
   Volume2,
   X,
 } from 'lucide-react';
-import type { DMThread, LocaleCode, Realm, RealmChannel, SoundPack, UserProfile } from '../shared/types';
+import type {
+  DMThread,
+  LocaleCode,
+  Realm,
+  RealmChannel,
+  RealmPermission,
+  SoundPack,
+  UserProfile,
+} from '../shared/types';
+import {
+  ALL_REALM_PERMISSIONS,
+  getMemberTopRole,
+  hasRealmPermission,
+  ROLE_COLOR_PALETTE,
+} from '../shared/permissions';
 import { AVATAR_PALETTE, getInitials, sanitizeChannelSlug } from '../shared/validation';
 import { api } from '../utils/api';
 import { formatAppError } from '../utils/errors';
@@ -826,17 +842,53 @@ export function DiscoverRealmsModal({
 /* 3. Server Settings Modal                                                   */
 /* -------------------------------------------------------------------------- */
 
+const PERM_LABEL_KEYS: Record<
+  RealmPermission,
+  {
+    title:
+      | 'permManageChannels'
+      | 'permManageRoles'
+      | 'permManageServer'
+      | 'permManageMessages'
+      | 'permKickMembers';
+    desc:
+      | 'permManageChannelsDesc'
+      | 'permManageRolesDesc'
+      | 'permManageServerDesc'
+      | 'permManageMessagesDesc'
+      | 'permKickMembersDesc';
+  }
+> = {
+  manageChannels: { title: 'permManageChannels', desc: 'permManageChannelsDesc' },
+  manageRoles: { title: 'permManageRoles', desc: 'permManageRolesDesc' },
+  manageServer: { title: 'permManageServer', desc: 'permManageServerDesc' },
+  manageMessages: { title: 'permManageMessages', desc: 'permManageMessagesDesc' },
+  kickMembers: { title: 'permKickMembers', desc: 'permKickMembersDesc' },
+};
+
 export function ServerSettingsModal({
   realm,
+  currentUserId,
   locale,
   onClose,
   onUpdated,
 }: {
   realm: Realm;
+  currentUserId: string;
   locale: LocaleCode;
   onClose: () => void;
   onUpdated: (realm: Realm) => Promise<void> | void;
 }) {
+  const canManageServer = hasRealmPermission(realm, currentUserId, 'manageServer');
+  const canManageRoles = hasRealmPermission(realm, currentUserId, 'manageRoles');
+  const canKickMembers = hasRealmPermission(realm, currentUserId, 'kickMembers');
+
+  type ServerTab = 'general' | 'roles' | 'members';
+  const [tab, setTab] = useState<ServerTab>(() =>
+    canManageServer ? 'general' : canManageRoles ? 'roles' : 'members'
+  );
+
+  // General tab state
   const [name, setName] = useState(realm.name);
   const [iconColor, setIconColor] = useState(realm.iconColor);
   const [iconUrl, setIconUrl] = useState<string | null>(realm.iconUrl);
@@ -845,6 +897,54 @@ export function ServerSettingsModal({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // Roles tab state
+  const roles = realm.roles ?? [];
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(() => roles[0]?.id ?? null);
+  const selectedRole = useMemo(
+    () => roles.find((r) => r.id === selectedRoleId) ?? roles[0] ?? null,
+    [roles, selectedRoleId]
+  );
+  const [roleName, setRoleName] = useState(selectedRole?.name ?? '');
+  const [roleColor, setRoleColor] = useState<string>(selectedRole?.color ?? ROLE_COLOR_PALETTE[1]);
+  const [rolePerms, setRolePerms] = useState<RealmPermission[]>(selectedRole?.permissions ?? []);
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [roleError, setRoleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedRole) {
+      setRoleName(selectedRole.name);
+      setRoleColor(selectedRole.color);
+      setRolePerms(selectedRole.permissions);
+    } else {
+      setRoleName('');
+      setRoleColor(ROLE_COLOR_PALETTE[1]);
+      setRolePerms([]);
+    }
+    setRoleError(null);
+  }, [selectedRole?.id]);
+
+  // Members tab state
+  const [memberSearch, setMemberSearch] = useState('');
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [kickConfirmId, setKickConfirmId] = useState<string | null>(null);
+  const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
+  const [memberError, setMemberError] = useState<string | null>(null);
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase().replace(/^@/, '');
+    const sorted = [...realm.members].sort((a, b) => {
+      if (a.userId === realm.ownerId) return -1;
+      if (b.userId === realm.ownerId) return 1;
+      return a.user.displayName.localeCompare(b.user.displayName);
+    });
+    if (!q) return sorted;
+    return sorted.filter(
+      (m) =>
+        m.user.displayName.toLowerCase().includes(q) ||
+        m.user.username.toLowerCase().includes(q)
+    );
+  }, [realm.members, realm.ownerId, memberSearch]);
 
   const iconInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -869,13 +969,100 @@ export function ServerSettingsModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setUploadError(null);
     setSaving(true);
     try {
       const res = await api.updateRealm(realm.id, { name, iconColor, iconUrl, bannerUrl });
       await onUpdated(res.realm);
       onClose();
+    } catch (err) {
+      setUploadError(formatAppError(err, locale));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCreateRole = async () => {
+    setRoleError(null);
+    setRoleBusy(true);
+    try {
+      const nextColor = ROLE_COLOR_PALETTE[(roles.length + 1) % ROLE_COLOR_PALETTE.length];
+      const res = await api.createRole(realm.id, {
+        name: t(locale, 'newRoleDefaultName'),
+        color: nextColor,
+        permissions: [],
+      });
+      await onUpdated(res.realm);
+      setSelectedRoleId(res.roleId);
+    } catch (err) {
+      setRoleError(formatAppError(err, locale));
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleSaveRole = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedRole || !roleName.trim()) return;
+    setRoleError(null);
+    setRoleBusy(true);
+    try {
+      const res = await api.updateRole(realm.id, selectedRole.id, {
+        name: roleName,
+        color: roleColor,
+        permissions: rolePerms,
+      });
+      soundEngine.playUiTick();
+      await onUpdated(res.realm);
+    } catch (err) {
+      setRoleError(formatAppError(err, locale));
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleDeleteRole = async () => {
+    if (!selectedRole) return;
+    setRoleError(null);
+    setRoleBusy(true);
+    try {
+      const res = await api.deleteRole(realm.id, selectedRole.id);
+      await onUpdated(res.realm);
+      setSelectedRoleId(res.realm.roles?.[0]?.id ?? null);
+    } catch (err) {
+      setRoleError(formatAppError(err, locale));
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleToggleMemberRole = async (memberId: string, currentRoleIds: string[], roleId: string) => {
+    setMemberError(null);
+    setMemberBusyId(memberId);
+    const nextRoleIds = currentRoleIds.includes(roleId)
+      ? currentRoleIds.filter((id) => id !== roleId)
+      : [...currentRoleIds, roleId];
+    try {
+      const res = await api.updateMemberRoles(realm.id, memberId, nextRoleIds);
+      await onUpdated(res.realm);
+    } catch (err) {
+      setMemberError(formatAppError(err, locale));
+    } finally {
+      setMemberBusyId(null);
+    }
+  };
+
+  const handleKickMember = async (memberId: string) => {
+    setMemberError(null);
+    setMemberBusyId(memberId);
+    try {
+      const res = await api.kickMember(realm.id, memberId);
+      setKickConfirmId(null);
+      await onUpdated(res.realm);
+    } catch (err) {
+      setMemberError(formatAppError(err, locale));
+    } finally {
+      setMemberBusyId(null);
     }
   };
 
@@ -892,196 +1079,565 @@ export function ServerSettingsModal({
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.96 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6 max-h-[90vh] overflow-y-auto dc-scroll"
+        className="w-full max-w-lg rounded-xl bg-[#18181C] border border-[#2B2B32] shadow-2xl p-6 max-h-[90vh] flex flex-col"
       >
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-3 shrink-0">
           <h3 className="text-lg font-bold text-white">{t(locale, 'serverSettings')}</h3>
           <button type="button" onClick={onClose} className="text-[#949BA4] hover:text-white">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <input
-          ref={iconInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void handleAssetUpload('icon', f);
-          }}
-        />
-        <input
-          ref={bannerInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void handleAssetUpload('banner', f);
-          }}
-        />
+        {/* Clean Tab Bar */}
+        <div className="flex items-center gap-1 border-b border-[#26262C] mb-4 shrink-0">
+          {canManageServer && (
+            <button
+              type="button"
+              onClick={() => setTab('general')}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                tab === 'general'
+                  ? 'border-[#5865F2] text-white'
+                  : 'border-transparent text-[#949BA4] hover:text-[#DBDEE1]'
+              }`}
+            >
+              {t(locale, 'tabGeneral')}
+            </button>
+          )}
+          {canManageRoles && (
+            <button
+              type="button"
+              onClick={() => setTab('roles')}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                tab === 'roles'
+                  ? 'border-[#5865F2] text-white'
+                  : 'border-transparent text-[#949BA4] hover:text-[#DBDEE1]'
+              }`}
+            >
+              {t(locale, 'tabRoles')}
+            </button>
+          )}
+          {(canManageRoles || canKickMembers) && (
+            <button
+              type="button"
+              onClick={() => setTab('members')}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                tab === 'members'
+                  ? 'border-[#5865F2] text-white'
+                  : 'border-transparent text-[#949BA4] hover:text-[#DBDEE1]'
+              }`}
+            >
+              {t(locale, 'tabMembers')}
+            </button>
+          )}
+        </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Server Banner Upload */}
-          <div>
-            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1.5">
-              {t(locale, 'serverBanner')}
-            </label>
-            <div className="relative h-28 rounded-xl overflow-hidden bg-[#121214] border border-[#2B2B32] flex items-center justify-center">
-              {bannerUrl ? (
-                <img src={bannerUrl} alt="Server banner" className="w-full h-full object-cover" />
-              ) : (
-                <span className="text-xs text-[#72767D]">{t(locale, 'serverBanner')}</span>
-              )}
-              <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => bannerInputRef.current?.click()}
-                  disabled={uploadingMedia === 'banner'}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/75 hover:bg-black text-white text-xs font-semibold transition"
-                >
-                  {uploadingMedia === 'banner' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ImagePlus className="w-3.5 h-3.5" />
-                  )}
-                  {t(locale, 'uploadBanner')}
-                </button>
-                {bannerUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setBannerUrl(null)}
-                    aria-label={t(locale, 'removeImage')}
-                    className="w-7 h-7 rounded-lg bg-black/75 hover:bg-[#F23F43] text-white flex items-center justify-center transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+        <div className="flex-1 overflow-y-auto dc-scroll pr-0.5">
+          {tab === 'general' && canManageServer && (
+            <>
+              <input
+                ref={iconInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void handleAssetUpload('icon', f);
+                }}
+              />
+              <input
+                ref={bannerInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void handleAssetUpload('banner', f);
+                }}
+              />
 
-          {/* Server Icon Upload */}
-          <div>
-            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1.5">
-              {t(locale, 'serverIcon')}
-            </label>
-            <div className="flex items-center gap-4">
-              <div
-                className="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center text-lg font-bold text-white shrink-0 border border-[#2B2B32]"
-                style={{ backgroundColor: iconUrl ? '#121214' : iconColor }}
-              >
-                {iconUrl ? (
-                  <img src={iconUrl} alt={name} className="w-full h-full object-cover" />
-                ) : (
-                  getInitials(name || 'R')
-                )}
-              </div>
-
-              <div className="flex-1 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => iconInputRef.current?.click()}
-                    disabled={uploadingMedia === 'icon'}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold transition"
-                  >
-                    {uploadingMedia === 'icon' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1.5">
+                    {t(locale, 'serverBanner')}
+                  </label>
+                  <div className="relative h-28 rounded-xl overflow-hidden bg-[#121214] border border-[#2B2B32] flex items-center justify-center">
+                    {bannerUrl ? (
+                      <img src={bannerUrl} alt="Server banner" className="w-full h-full object-cover" />
                     ) : (
-                      <Camera className="w-3.5 h-3.5" />
+                      <span className="text-xs text-[#72767D]">{t(locale, 'serverBanner')}</span>
                     )}
-                    {t(locale, 'uploadIcon')}
-                  </button>
-                  {iconUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setIconUrl(null)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#27272D] hover:bg-[#F23F43]/25 text-xs font-semibold text-[#DBDEE1] hover:text-[#FA777A] transition"
-                    >
-                      {t(locale, 'removeImage')}
-                    </button>
-                  )}
+                    <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => bannerInputRef.current?.click()}
+                        disabled={uploadingMedia === 'banner'}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/75 hover:bg-black text-white text-xs font-semibold transition"
+                      >
+                        {uploadingMedia === 'banner' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ImagePlus className="w-3.5 h-3.5" />
+                        )}
+                        {t(locale, 'uploadBanner')}
+                      </button>
+                      {bannerUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setBannerUrl(null)}
+                          aria-label={t(locale, 'removeImage')}
+                          className="w-7 h-7 rounded-lg bg-black/75 hover:bg-[#F23F43] text-white flex items-center justify-center transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
-                {!iconUrl && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {AVATAR_PALETTE.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setIconColor(c)}
-                        className={`w-5 h-5 rounded-full ${
-                          iconColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#18181C]' : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1.5">
+                    {t(locale, 'serverIcon')}
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <div
+                      className="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center text-lg font-bold text-white shrink-0 border border-[#2B2B32]"
+                      style={{ backgroundColor: iconUrl ? '#121214' : iconColor }}
+                    >
+                      {iconUrl ? (
+                        <img src={iconUrl} alt={name} className="w-full h-full object-cover" />
+                      ) : (
+                        getInitials(name || 'R')
+                      )}
+                    </div>
 
-          {uploadError && (
-            <p className="text-xs font-medium text-[#FA777A]">{uploadError}</p>
+                    <div className="flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => iconInputRef.current?.click()}
+                          disabled={uploadingMedia === 'icon'}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold transition"
+                        >
+                          {uploadingMedia === 'icon' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Camera className="w-3.5 h-3.5" />
+                          )}
+                          {t(locale, 'uploadIcon')}
+                        </button>
+                        {iconUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setIconUrl(null)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#27272D] hover:bg-[#F23F43]/25 text-xs font-semibold text-[#DBDEE1] hover:text-[#FA777A] transition"
+                          >
+                            {t(locale, 'removeImage')}
+                          </button>
+                        )}
+                      </div>
+
+                      {!iconUrl && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {AVATAR_PALETTE.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setIconColor(c)}
+                              className={`w-5 h-5 rounded-full ${
+                                iconColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#18181C]' : ''
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {uploadError && (
+                  <p className="text-xs font-medium text-[#FA777A]">{uploadError}</p>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+                    {locale === 'tr' ? 'Sunucu Adı' : 'Server Name'}
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={48}
+                    required
+                    className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+                  />
+                </div>
+
+                <div className="rounded-lg bg-[#121214] border border-[#24242A] px-3 py-2 flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase text-[#80848E]">
+                      {t(locale, 'inviteCode')}
+                    </p>
+                    <p className="text-sm font-mono font-bold text-white">{realm.inviteCode}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(realm.inviteCode).catch(() => {});
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1500);
+                    }}
+                    className="px-3 py-1.5 rounded-md bg-[#27272D] hover:bg-[#32323A] text-xs font-semibold text-white flex items-center gap-1.5"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-[#23A55A]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? t(locale, 'copied') : 'Copy'}
+                  </button>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-[#B5BAC1] hover:text-white"
+                  >
+                    {t(locale, 'cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || uploadingMedia !== null}
+                    className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold"
+                  >
+                    {t(locale, 'saveChanges')}
+                  </button>
+                </div>
+              </form>
+            </>
           )}
 
-          <div>
-            <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
-              {locale === 'tr' ? 'Sunucu Adı' : 'Server Name'}
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={48}
-              required
-              className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
-            />
-          </div>
+          {tab === 'roles' && canManageRoles && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-[#949BA4]">
+                  {roles.length} {t(locale, 'tabRoles').toLowerCase()}
+                </p>
+                <button
+                  type="button"
+                  disabled={roleBusy}
+                  onClick={handleCreateRole}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-xs font-semibold transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t(locale, 'createRole')}</span>
+                </button>
+              </div>
 
-          <div className="rounded-lg bg-[#121214] border border-[#24242A] px-3 py-2 flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-bold uppercase text-[#80848E]">
-                {t(locale, 'inviteCode')}
-              </p>
-              <p className="text-sm font-mono font-bold text-white">{realm.inviteCode}</p>
+              {roleError && (
+                <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+                  {roleError}
+                </div>
+              )}
+
+              {roles.length === 0 ? (
+                <div className="rounded-xl bg-[#121214] border border-[#24242A] p-6 text-center space-y-1">
+                  <p className="text-sm font-semibold text-white">{t(locale, 'noRolesYet')}</p>
+                  <p className="text-xs text-[#80848E]">{t(locale, 'noRolesDesc')}</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Compact Role Selector List */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {roles.map((r) => {
+                      const active = selectedRole?.id === r.id;
+                      const count = realm.members.filter((m) => m.roleIds?.includes(r.id)).length;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setSelectedRoleId(r.id)}
+                          className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                            active
+                              ? 'bg-[#27272D] border-[#5865F2] text-white'
+                              : 'bg-[#121214] border-[#26262C] text-[#B5BAC1] hover:text-white'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: r.color }}
+                          />
+                          <span className="truncate max-w-[140px]">{r.name}</span>
+                          <span className="text-[10px] text-[#80848E]">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Selected Role Editor */}
+                  {selectedRole && (
+                    <form
+                      onSubmit={handleSaveRole}
+                      className="rounded-xl bg-[#121214] border border-[#26262C] p-4 space-y-4"
+                    >
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1">
+                          {t(locale, 'roleName')}
+                        </label>
+                        <input
+                          type="text"
+                          value={roleName}
+                          onChange={(e) => setRoleName(e.target.value)}
+                          maxLength={32}
+                          required
+                          className="w-full rounded-lg bg-[#18181C] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-[#949BA4] mb-1.5">
+                          {t(locale, 'roleColor')}
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          {ROLE_COLOR_PALETTE.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setRoleColor(c)}
+                              className={`w-6 h-6 rounded-full transition ${
+                                roleColor === c
+                                  ? 'ring-2 ring-white ring-offset-2 ring-offset-[#121214]'
+                                  : 'opacity-80 hover:opacity-100'
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold uppercase text-[#949BA4]">
+                          {t(locale, 'rolePermissions')}
+                        </p>
+                        <div className="divide-y divide-[#202026] rounded-lg border border-[#24242A] bg-[#18181C]">
+                          {ALL_REALM_PERMISSIONS.map((perm) => {
+                            const checked = rolePerms.includes(perm);
+                            const labels = PERM_LABEL_KEYS[perm];
+                            return (
+                              <label
+                                key={perm}
+                                className="flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer hover:bg-[#1E1E24] transition"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-[#F2F3F5]">
+                                    {t(locale, labels.title)}
+                                  </p>
+                                  <p className="text-[11px] text-[#80848E]">
+                                    {t(locale, labels.desc)}
+                                  </p>
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setRolePerms((prev) =>
+                                      prev.includes(perm)
+                                        ? prev.filter((p) => p !== perm)
+                                        : [...prev, perm]
+                                    )
+                                  }
+                                  className="w-4 h-4 accent-[#5865F2] rounded shrink-0 cursor-pointer"
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={roleBusy}
+                          onClick={handleDeleteRole}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#FA8A8C] hover:bg-[#F23F43]/15 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t(locale, 'deleteRole')}</span>
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={roleBusy || !roleName.trim()}
+                          className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-xs font-semibold transition"
+                        >
+                          {roleBusy ? '...' : t(locale, 'saveChanges')}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(realm.inviteCode).catch(() => {});
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-              className="px-3 py-1.5 rounded-md bg-[#27272D] hover:bg-[#32323A] text-xs font-semibold text-white flex items-center gap-1.5"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-[#23A55A]" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? t(locale, 'copied') : 'Copy'}
-            </button>
-          </div>
+          )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-[#B5BAC1] hover:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploadingMedia !== null}
-              className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold"
-            >
-              {t(locale, 'saveChanges')}
-            </button>
-          </div>
-        </form>
+          {tab === 'members' && (canManageRoles || canKickMembers) && (
+            <div className="space-y-3">
+              {realm.members.length > 5 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#80848E] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder={t(locale, 'searchMembersPlaceholder')}
+                    className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] pl-8 pr-3 py-2 text-xs text-white outline-none focus:border-[#5865F2]"
+                  />
+                </div>
+              )}
+
+              {memberError && (
+                <div className="rounded-lg bg-[#F23F43]/15 border border-[#F23F43]/35 px-3 py-2 text-xs font-medium text-[#FA8A8C]">
+                  {memberError}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                {filteredMembers.map((m) => {
+                  const isRealmOwnerRow = m.userId === realm.ownerId;
+                  const topRole = getMemberTopRole(realm, m.userId);
+                  const memberRoleIds = m.roleIds ?? [];
+                  const isExpanded = expandedMemberId === m.userId;
+                  const isKickPending = kickConfirmId === m.userId;
+                  const isBusy = memberBusyId === m.userId;
+
+                  return (
+                    <div
+                      key={m.userId}
+                      className="rounded-lg bg-[#121214] border border-[#24242A] px-3 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar user={m.user} size="sm" borderColor="#121214" />
+                          <div className="min-w-0">
+                            <p
+                              className="text-xs font-semibold truncate"
+                              style={{ color: topRole ? topRole.color : '#F2F3F5' }}
+                            >
+                              {m.user.displayName}
+                            </p>
+                            <p className="text-[11px] text-[#80848E] truncate">
+                              @{m.user.username}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isRealmOwnerRow ? (
+                            <span className="text-[11px] text-[#80848E] font-medium">
+                              {t(locale, 'serverOwnerLabel')}
+                            </span>
+                          ) : (
+                            <>
+                              {canManageRoles && roles.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedMemberId((prev) =>
+                                      prev === m.userId ? null : m.userId
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition ${
+                                    isExpanded
+                                      ? 'bg-[#27272D] border-[#5865F2] text-white'
+                                      : 'bg-[#18181C] border-[#2B2B32] text-[#B5BAC1] hover:text-white'
+                                  }`}
+                                >
+                                  {t(locale, 'tabRoles')}
+                                  {memberRoleIds.length > 0 ? ` (${memberRoleIds.length})` : ''}
+                                </button>
+                              )}
+
+                              {canKickMembers && m.userId !== currentUserId && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setKickConfirmId((prev) =>
+                                      prev === m.userId ? null : m.userId
+                                    )
+                                  }
+                                  title={t(locale, 'kickMember')}
+                                  aria-label={t(locale, 'kickMember')}
+                                  className="p-1.5 rounded-md text-[#949BA4] hover:text-[#FA8A8C] hover:bg-[#F23F43]/15 transition"
+                                >
+                                  <UserMinus className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && canManageRoles && roles.length > 0 && !isRealmOwnerRow && (
+                        <div className="mt-2.5 pt-2.5 border-t border-[#202026] flex flex-wrap gap-1.5">
+                          {roles.map((r) => {
+                            const hasRole = memberRoleIds.includes(r.id);
+                            return (
+                              <button
+                                key={r.id}
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handleToggleMemberRole(m.userId, memberRoleIds, r.id)
+                                }
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition ${
+                                  hasRole
+                                    ? 'bg-[#27272D] border-[#5865F2] text-white'
+                                    : 'bg-[#18181C] border-[#2B2B32] text-[#949BA4] hover:text-white'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: r.color }}
+                                />
+                                <span>{r.name}</span>
+                                {hasRole && <Check className="w-3 h-3 text-[#5865F2]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {isKickPending && canKickMembers && !isRealmOwnerRow && (
+                        <div className="mt-2.5 pt-2.5 border-t border-[#202026] flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#FA8A8C]">
+                            {t(locale, 'kickMemberConfirm', { name: m.user.displayName })}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleKickMember(m.userId)}
+                              className="px-2.5 py-1 rounded bg-[#F23F43] hover:bg-[#DA373C] text-white text-[11px] font-semibold transition"
+                            >
+                              {isBusy ? '...' : t(locale, 'kickMember')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setKickConfirmId(null)}
+                              className="px-2.5 py-1 rounded bg-[#27272C] text-[#DBDEE1] text-[11px] font-semibold transition"
+                            >
+                              {t(locale, 'cancel')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </motion.div>
     </motion.div>
   );
