@@ -1030,7 +1030,7 @@ export function ChatView({
                               type="text"
                               value={editDraft}
                               onChange={(e) => setEditDraft(e.target.value)}
-                              autoFocus
+                              autoFocus={!previewMode}
                               className="w-full rounded-lg bg-[#141417] border border-[#5865F2] px-3 py-1.5 text-sm text-white outline-none"
                             />
                             <div className="flex items-center gap-2 text-[11px]">
@@ -1088,6 +1088,7 @@ export function ChatView({
                               return (
                                 <motion.button
                                   key={rx.emoji}
+                                  data-demo-target={`reaction-pill-${rx.emoji}`}
                                   layout
                                   whileTap={{ scale: 0.92 }}
                                   type="button"
@@ -1231,6 +1232,7 @@ export function ChatView({
                     <button
                       key={emo}
                       type="button"
+                      data-demo-target={`emoji-picker-${emo}`}
                       onMouseEnter={() =>
                         setPickerHoverKey((prev) => ({ ...prev, [emo]: (prev[emo] ?? 0) + 1 }))
                       }
@@ -1283,6 +1285,7 @@ export function ChatView({
                   {dmPeerRelation?.state === 'pending_incoming' && onAcceptFriendRequest && (
                     <button
                       type="button"
+                      data-demo-target="dm-accept-request"
                       disabled={dmLockBusy}
                       onClick={async () => {
                         setUploadError(null);
@@ -1365,6 +1368,7 @@ export function ChatView({
                 >
                   <textarea
                     ref={composerInputRef}
+                    data-demo-target="chat-composer"
                     rows={1}
                     value={composer}
                     onChange={(e) => handleComposerChange(e.target.value)}
@@ -1386,6 +1390,7 @@ export function ChatView({
                 <div className="h-6 flex items-center shrink-0">
                   <button
                     type="button"
+                    data-demo-target="chat-emoji-btn"
                     onClick={() => setShowEmojiPicker((p) => !p)}
                     aria-label="Emoji"
                     className="h-6 flex items-center justify-center text-[#B5BAC1] hover:text-white transition shrink-0"

@@ -1172,6 +1172,7 @@ export function ServerSettingsModal({
           {(canManageRoles || canKickMembers) && (
             <button
               type="button"
+              data-demo-target="tab-members"
               onClick={() => setTab('members')}
               className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
                 tab === 'members'
@@ -1438,6 +1439,7 @@ export function ServerSettingsModal({
                         </label>
                         <input
                           type="text"
+                          data-demo-target="role-name-input"
                           value={roleName}
                           onChange={(e) => setRoleName(e.target.value)}
                           maxLength={32}
@@ -1455,6 +1457,7 @@ export function ServerSettingsModal({
                             <button
                               key={c}
                               type="button"
+                              data-demo-target={`role-swatch-${c}`}
                               onClick={() => setRoleColor(c)}
                               className={`w-6 h-6 rounded-full transition ${
                                 roleColor === c
@@ -1490,6 +1493,7 @@ export function ServerSettingsModal({
                                 </div>
                                 <input
                                   type="checkbox"
+                                  data-demo-target={`perm-check-${perm}`}
                                   checked={checked}
                                   onChange={() =>
                                     setRolePerms((prev) =>
@@ -1637,6 +1641,7 @@ export function ServerSettingsModal({
                               <button
                                 key={r.id}
                                 type="button"
+                                data-demo-target={`member-role-chip-${r.id}`}
                                 disabled={isBusy}
                                 onClick={() =>
                                   handleToggleMemberRole(m.userId, memberRoleIds, r.id)
@@ -2006,12 +2011,13 @@ export function CreateChannelModal({
             {selectedCat === '__new__' && (
               <input
                 type="text"
+                data-demo-target="input-custom-category"
                 value={customCategory}
                 onChange={(e) => setCustomCategory(e.target.value)}
                 maxLength={40}
                 placeholder={t(locale, 'newCategoryPlaceholder')}
                 required
-                autoFocus
+                autoFocus={!embedded}
                 className="mt-2 w-full rounded-lg bg-[#121214] border border-[#2B2B32] px-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
               />
             )}
@@ -2025,12 +2031,13 @@ export function CreateChannelModal({
               <Hash className="w-4 h-4 text-[#80848E] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                data-demo-target="input-channel-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="yeni-kanal"
                 maxLength={40}
                 required
-                autoFocus={!initialNewCategory}
+                autoFocus={!embedded && !initialNewCategory}
                 className="w-full rounded-lg bg-[#121214] border border-[#2B2B32] pl-8 pr-3 py-2 text-sm text-white outline-none focus:border-[#5865F2]"
               />
             </div>
@@ -2045,6 +2052,7 @@ export function CreateChannelModal({
             </label>
             <input
               type="text"
+              data-demo-target="input-channel-topic"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               maxLength={180}
@@ -2060,6 +2068,7 @@ export function CreateChannelModal({
 
           <button
             type="submit"
+            data-demo-target="btn-create-channel"
             disabled={saving || !slugPreview || !resolvedCategory}
             className="w-full rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white font-semibold py-2.5 text-sm transition"
           >
@@ -2611,7 +2620,8 @@ export function QuickSwitcherModal({
           <Search className="w-4 h-4 text-[#949BA4]" />
           <input
             type="text"
-            autoFocus
+            data-demo-target="quick-switcher-input"
+            autoFocus={!embedded}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={t(locale, 'findOrStart')}
@@ -2619,10 +2629,11 @@ export function QuickSwitcherModal({
           />
         </div>
         <div className="max-h-72 overflow-y-auto dc-scroll p-2 space-y-0.5">
-          {items.map((item) => (
+          {items.map((item, idx) => (
             <button
               key={item.key}
               type="button"
+              data-demo-target={idx === 0 ? 'quick-switcher-item-0' : undefined}
               onClick={item.action}
               className="w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-[#5865F2] text-left group transition"
             >

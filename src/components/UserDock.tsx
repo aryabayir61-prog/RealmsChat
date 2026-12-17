@@ -15,6 +15,7 @@ interface UserDockProps {
   onToggleDeafen: () => void;
   onChangeStatus: (status: UserStatus) => void;
   onOpenSettings: () => void;
+  previewMenuOpen?: boolean;
 }
 
 interface StatusFxBurst {
@@ -54,12 +55,19 @@ export function UserDock({
   onToggleDeafen,
   onChangeStatus,
   onOpenSettings,
+  previewMenuOpen,
 }: UserDockProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(Boolean(previewMenuOpen));
   const [copiedHandle, setCopiedHandle] = useState(false);
   const [statusFx, setStatusFx] = useState<StatusFxBurst | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const lastKnownStatusRef = useRef<UserStatus>(user.status);
+
+  useEffect(() => {
+    if (previewMenuOpen !== undefined) {
+      setMenuOpen(previewMenuOpen);
+    }
+  }, [previewMenuOpen]);
 
   useEffect(() => {
     soundEngine.preloadStatusSounds();
@@ -152,6 +160,7 @@ export function UserDock({
                   <motion.button
                     key={item.id}
                     type="button"
+                    data-demo-target={`user-dock-status-${item.id}`}
                     whileTap={{ scale: 0.97 }}
                     onClick={() => {
                       lastKnownStatusRef.current = item.id;
@@ -190,6 +199,7 @@ export function UserDock({
       <div className="dc-bg-dock h-[56px] rounded-xl px-2 flex items-center justify-between gap-1 shadow-xl">
         <button
           type="button"
+          data-demo-target="user-dock-profile-btn"
           onClick={() => setMenuOpen((p) => !p)}
           className="flex items-center gap-2 min-w-0 flex-1 rounded-lg px-1.5 py-1 hover:bg-[#25252B] transition text-left"
         >

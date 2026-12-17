@@ -242,6 +242,7 @@ export function FriendsView({
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-2.5 border-b border-[#222227]">
                     <input
                       type="text"
+                      data-demo-target="add-friend-handle"
                       value={handleInput}
                       onChange={(e) => setHandleInput(e.target.value)}
                       placeholder={t(locale, 'addFriendPlaceholder')}
@@ -250,6 +251,7 @@ export function FriendsView({
                     />
                     <button
                       type="submit"
+                      data-demo-target="add-friend-submit"
                       disabled={submitting || !handleInput.trim()}
                       className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-45 disabled:hover:bg-[#5865F2] text-white text-xs font-semibold transition shrink-0"
                     >
@@ -259,6 +261,7 @@ export function FriendsView({
 
                   <div className="px-4 py-2.5 flex items-end justify-between gap-2">
                     <textarea
+                      data-demo-target="add-friend-note"
                       value={noteInput}
                       onChange={(e) => setNoteInput(e.target.value.slice(0, 120))}
                       placeholder={t(locale, 'addFriendNotePlaceholder')}

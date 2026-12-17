@@ -133,6 +133,7 @@ export function RealmSidebar({
             <div className="absolute top-0 inset-x-0 h-12 px-3.5 flex items-center justify-between">
               <button
                 type="button"
+                data-demo-target="server-header-btn"
                 onClick={() => setMenuOpen((p) => !p)}
                 className="flex-1 min-w-0 flex items-center justify-between text-left pr-2 drop-shadow"
               >
@@ -163,6 +164,7 @@ export function RealmSidebar({
           <div className="h-12 px-3.5 border-b border-[#1E1F24] flex items-center justify-between hover:bg-[#1A1A1E] transition">
             <button
               type="button"
+              data-demo-target="server-header-btn"
               onClick={() => setMenuOpen((p) => !p)}
               className="flex-1 min-w-0 flex items-center justify-between text-left pr-2"
             >
@@ -248,6 +250,7 @@ export function RealmSidebar({
                   </button>
                   <button
                     type="button"
+                    data-demo-target="menu-create-category"
                     onClick={() => {
                       setMenuOpen(false);
                       onOpenCreateChannel({ newCategoryMode: true });
