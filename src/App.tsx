@@ -26,6 +26,7 @@ import { FriendsView } from './components/FriendsView';
 import { ChatView } from './components/ChatView';
 import { TransparentLogo } from './components/TransparentLogo';
 import { WhatsNewPage } from './components/WhatsNewPage';
+import { DeveloperApiPage } from './components/DeveloperApiPage';
 import {
   CategoryModal,
   CreateChannelModal,
@@ -166,6 +167,11 @@ export default function App() {
 
   const isWhatsNewRoute = useMemo(
     () => pathname.toLowerCase().replace(/\/+$/, '') === '/whatsnew',
+    [pathname]
+  );
+
+  const isDevPortalRoute = useMemo(
+    () => pathname.toLowerCase().replace(/\/+$/, '') === '/realms-ptsponcoredfordevs',
     [pathname]
   );
 
@@ -503,6 +509,20 @@ export default function App() {
             locale={locale}
             fbUser={fbUser}
             isSignedIn={Boolean(user)}
+            onToggleLocale={() => setLocale((l) => (l === 'tr' ? 'en' : 'tr'))}
+            onNavigateHome={() => navigateTo('/')}
+          />
+        </MotionConfig>
+      </RealmsErrorBoundary>
+    );
+  }
+
+  if (isDevPortalRoute) {
+    return (
+      <RealmsErrorBoundary>
+        <MotionConfig reducedMotion="user">
+          <DeveloperApiPage
+            locale={locale}
             onToggleLocale={() => setLocale((l) => (l === 'tr' ? 'en' : 'tr'))}
             onNavigateHome={() => navigateTo('/')}
           />

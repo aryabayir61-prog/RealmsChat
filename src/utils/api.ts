@@ -449,9 +449,34 @@ export const api = {
       handleFirestoreError(error, OperationType.GET, `users_public/${uid}`);
     }
     if (!pubSnap.exists()) return null;
+    const pubData = pubSnap.data() as Record<string, unknown>;
     const privData = privSnap.exists() ? (privSnap.data() as Record<string, unknown>) : null;
     lastPrivateProfileData.set(uid, privData);
-    return mapPublicDocToProfile(pubSnap.data() as Record<string, unknown>, privData);
+
+    // One-time idempotent backfill for accounts created before public_handles existed
+    const uname = typeof pubData.username === 'string' ? pubData.username : '';
+    const tag = typeof pubData.tag === 'string' ? pubData.tag : '';
+    if (USERNAME_REGEX.test(uname) && /^[0-9]{4}$/.test(tag)) {
+      void (async () => {
+        try {
+          const handleRef = doc(db, 'public_handles', uname);
+          const handleSnap = await getDoc(handleRef);
+          if (!handleSnap.exists()) {
+            const backfill = writeBatch(db);
+            backfill.set(handleRef, {
+              username: uname,
+              tag,
+              createdAt: serverTimestamp(),
+            });
+            await backfill.commit();
+          }
+        } catch {
+          // Non-fatal: ignore if offline or already synced
+        }
+      })();
+    }
+
+    return mapPublicDocToProfile(pubData, privData);
   },
 
   subscribeCurrentUser: (
@@ -538,6 +563,11 @@ export const api = {
     const batch = writeBatch(db);
     batch.set(doc(db, 'usernames', username), {
       uid: fbUser.uid,
+      username,
+      tag,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'public_handles', username), {
       username,
       tag,
       createdAt: serverTimestamp(),

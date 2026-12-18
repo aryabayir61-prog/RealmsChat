@@ -50,6 +50,10 @@ import {
   validateRealmName,
   validateRegistrationInput,
 } from './src/shared/validation';
+import {
+  handlePartnerHealth,
+  handlePartnerUsernameLookup,
+} from './src/server/partnerApi';
 
 interface FirebaseTokenClaims {
   uid: string;
@@ -310,6 +314,17 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
     next();
+  });
+
+  // Realms Partner API v1 (PeopleThinks username existence lookup)
+  app.all('/api/v1/health', (req, res) => {
+    void handlePartnerHealth(req, res);
+  });
+  app.all('/api/v1/users/lookup', (req, res) => {
+    void handlePartnerUsernameLookup(req, res);
+  });
+  app.all('/api/v1/usernames/:username', (req, res) => {
+    void handlePartnerUsernameLookup(req, res, String(req.params.username ?? ''));
   });
 
   // Gemini TTS endpoint for What's New voiceover generation (verified admin only)

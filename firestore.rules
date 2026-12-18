@@ -70,6 +70,16 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPublicHandle(data, username) {
+      return data.keys().hasAll(['username', 'tag', 'createdAt']) &&
+        data.keys().hasOnly(['username', 'tag', 'createdAt']) &&
+        data.username is string && data.username == username &&
+        data.username.size() >= 3 && data.username.size() <= 20 &&
+        data.username.matches('^[a-z0-9_]{3,20}$') &&
+        data.tag is string && data.tag.size() == 4 && data.tag.matches('^[0-9]{4}$') &&
+        data.createdAt is timestamp;
+    }
+
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'username', 'tag', 'displayName', 'avatarColor',
@@ -401,6 +411,22 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/users_public/$(request.auth.uid));
       allow update: if false;
       allow delete: if isVerified() && isValidId(username) && existing().uid == request.auth.uid;
+    }
+
+    // --- Public Handle Existence Index (Zero PII, No UID, Exact Get Only) ---
+    match /public_handles/{username} {
+      allow get: if isValidId(username) && username.matches('^[a-z0-9_]{3,20}$');
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(username) &&
+        isValidPublicHandle(incoming(), username) &&
+        incoming().createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/usernames/$(username)).data.uid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/usernames/$(username)).data.tag == incoming().tag;
+      allow update: if false;
+      allow delete: if isVerified() &&
+        isValidId(username) &&
+        get(/databases/$(database)/documents/usernames/$(username)).data.uid == request.auth.uid;
     }
 
     // --- Public Profiles (Zero PII) ---

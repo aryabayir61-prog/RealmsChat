@@ -12,6 +12,17 @@
       },
       "required": ["uid", "username", "tag", "createdAt"]
     },
+    "PublicHandle": {
+      "title": "PublicHandle",
+      "description": "Zero-PII public username existence entry used by the Realms Partner API (no UID or email).",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "tag": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "tag", "createdAt"]
+    },
     "UserPublic": {
       "title": "UserPublic",
       "description": "Public profile visible to other Realms members without PII.",
@@ -327,6 +338,10 @@
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },
       "description": "Unique lowercase username reservation lookup."
+    },
+    "/public_handles/{username}": {
+      "schema": { "$ref": "#/entities/PublicHandle" },
+      "description": "Zero-PII public handle existence index for partner API checks."
     },
     "/users_public/{userId}": {
       "schema": { "$ref": "#/entities/UserPublic" },

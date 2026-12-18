@@ -541,167 +541,253 @@ export function WhatsNewPage({
       {/* STICKY EDITORIAL TOP NAVIGATION */}
       <header className="sticky top-0 z-40 bg-[#0E0E13]/92 backdrop-blur-md border-b border-white/[0.06]">
         <div className="max-w-[1320px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          {/* Reader Scrolled Mode (Screenshot 6 & 7) OR Standard Hub Nav */}
-          {activeArticle && scrolledPastHeader ? (
-            <div className="flex-1 min-w-0 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={closeArticleToIndex}
-                  title={isTr ? 'Tüm Yeniliklere Dön' : 'Back to Updates'}
-                  className="shrink-0 w-9 h-9 rounded-full bg-[#1C1B26] hover:bg-[#282636] flex items-center justify-center transition"
-                >
-                  <TransparentLogo
-                    src="/assets/aistudio/image_035d7bce.png"
-                    alt="Realms"
-                    className="w-5 h-5 object-contain brightness-150"
-                  />
-                </button>
-                <span className="text-sm sm:text-[15px] font-medium text-white truncate">
-                  {getLocalizedText(locale, activeArticle.titleTr, activeArticle.titleEn)}
-                </span>
-              </div>
+          <AnimatePresence mode="wait" initial={false}>
+            {/* Reader Scrolled Mode: R Emblem + Article Title + Search & Share */}
+            {activeArticle && scrolledPastHeader ? (
+              <motion.div
+                key="reader-sticky-nav"
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                transition={{ duration: 0.24, ease: EASE_EDITORIAL }}
+                className="flex-1 min-w-0 flex items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <motion.button
+                    type="button"
+                    onClick={closeArticleToIndex}
+                    title={isTr ? 'Tüm Yeniliklere Dön' : 'Back to Updates'}
+                    initial={{ scale: 0.72, rotate: -14, opacity: 0 }}
+                    animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                    whileHover={{ scale: 1.08, rotate: -4 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                    className="relative shrink-0 w-9 h-9 rounded-full bg-[#1C1B26] hover:bg-[#2A263D] border border-[#C4B5FD]/15 hover:border-[#A78BFA]/50 flex items-center justify-center transition-colors group"
+                  >
+                    <TransparentLogo
+                      src="/assets/aistudio/image_035d7bce.png"
+                      alt="Realms"
+                      className="w-5 h-5 object-contain brightness-150 drop-shadow-[0_0_10px_rgba(167,139,250,0.5)]"
+                    />
+                  </motion.button>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen((v) => !v)}
-                  aria-label={isTr ? 'Yazılarda ara' : 'Search articles'}
-                  className="w-9 h-9 rounded-full bg-[#1B1B22] hover:bg-[#272733] text-[#E4E4EE] flex items-center justify-center transition"
-                >
-                  <Search className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShare}
-                  aria-label={isTr ? 'Yazı bağlantısını paylaş' : 'Share article link'}
-                  className="w-9 h-9 rounded-full bg-[#1B1B22] hover:bg-[#272733] text-[#E4E4EE] flex items-center justify-center transition"
-                >
-                  {copiedLink ? (
-                    <Check className="w-4 h-4 text-[#C4B5FD]" />
-                  ) : (
-                    <Share2 className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-6 min-w-0">
-                <button
-                  type="button"
-                  onClick={closeArticleToIndex}
-                  className="flex items-center gap-2.5 text-left shrink-0 group"
-                >
-                  <TransparentLogo
-                    src="/assets/aistudio/image_035d7bce.png"
-                    alt="Realms"
-                    className="w-6 h-6 object-contain brightness-150"
-                  />
-                  <span className="text-[17px] font-medium tracking-[-0.02em] text-white group-hover:text-[#DDD6FE] transition">
-                    {isTr ? 'Realms Yenilikler' : 'News from Realms'}
-                  </span>
-                </button>
+                  <motion.span
+                    key={activeArticle.id}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.28, delay: 0.05, ease: EASE_EDITORIAL }}
+                    className="text-sm sm:text-[15px] font-medium text-white truncate"
+                  >
+                    {getLocalizedText(locale, activeArticle.titleTr, activeArticle.titleEn)}
+                  </motion.span>
+                </div>
 
-                <nav className="hidden md:flex items-center gap-5 text-[13.5px] font-medium text-[#C8C8D4]">
-                  <div ref={dropdownRef} className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setMenuOpen((p) => !p)}
-                      className="inline-flex items-center gap-1 hover:text-white transition"
-                    >
-                      <span>{isTr ? 'Özellikler' : 'Features'}</span>
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform ${
-                          menuOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <AnimatePresence>
+                    {copiedLink && (
+                      <motion.span
+                        initial={{ opacity: 0, x: 8, scale: 0.95 }}
+                        animate={{ opacity: 1, x: 0, scale: 1 }}
+                        exit={{ opacity: 0, x: 6, scale: 0.95 }}
+                        transition={{ duration: 0.18 }}
+                        className="hidden sm:inline-block text-xs font-medium text-[#C4B5FD] pr-1"
+                      >
+                        {isTr ? 'Kopyalandı' : 'Copied'}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
 
-                    <AnimatePresence>
-                      {menuOpen && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: 6 }}
-                          transition={{ duration: 0.16 }}
-                          className="absolute left-0 top-full mt-3 w-72 rounded-2xl bg-[#181820] border border-[#2B2B38] p-2 shadow-2xl z-50"
+                  <motion.button
+                    type="button"
+                    onClick={() => setSearchOpen((v) => !v)}
+                    aria-label={isTr ? 'Yazılarda ara' : 'Search articles'}
+                    initial={{ opacity: 0, scale: 0.85, x: 8 }}
+                    animate={{ opacity: 1, scale: 1, x: 0 }}
+                    whileHover={{ scale: 1.07 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={{ duration: 0.22, delay: 0.06, ease: EASE_EDITORIAL }}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                      searchOpen
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'bg-[#1B1B22] hover:bg-[#282736] text-[#E4E4EE]'
+                    }`}
+                  >
+                    {searchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    onClick={handleShare}
+                    aria-label={isTr ? 'Yazı bağlantısını paylaş' : 'Share article link'}
+                    initial={{ opacity: 0, scale: 0.85, x: 8 }}
+                    animate={{ opacity: 1, scale: 1, x: 0 }}
+                    whileHover={{ scale: 1.07 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={{ duration: 0.22, delay: 0.11, ease: EASE_EDITORIAL }}
+                    className="w-9 h-9 rounded-full bg-[#1B1B22] hover:bg-[#282736] text-[#E4E4EE] flex items-center justify-center transition-colors"
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      {copiedLink ? (
+                        <motion.span
+                          key="copied-icon"
+                          initial={{ scale: 0.5, rotate: -20, opacity: 0 }}
+                          animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                          exit={{ scale: 0.6, opacity: 0 }}
+                          transition={{ type: 'spring', stiffness: 500, damping: 22 }}
                         >
-                          {WHATSNEW_ARTICLES.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => openArticle(item.id)}
-                              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#242333] transition"
-                            >
-                              <p className="text-[11px] font-medium text-[#C4B5FD]">
-                                {getLocalizedText(locale, item.categoryTr, item.categoryEn)}
-                              </p>
-                              <p className="text-xs font-medium text-white line-clamp-1 mt-0.5">
-                                {getLocalizedText(locale, item.shortTitleTr, item.shortTitleEn)}
-                              </p>
-                            </button>
-                          ))}
-                        </motion.div>
+                          <Check className="w-4 h-4 text-[#C4B5FD]" />
+                        </motion.span>
+                      ) : (
+                        <motion.span
+                          key="share-icon"
+                          initial={{ scale: 0.7, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.7, opacity: 0 }}
+                          transition={{ duration: 0.14 }}
+                        >
+                          <Share2 className="w-4 h-4" />
+                        </motion.span>
                       )}
                     </AnimatePresence>
-                  </div>
-
+                  </motion.button>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="main-editorial-nav"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_EDITORIAL }}
+                className="flex-1 min-w-0 flex items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-6 min-w-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (activeArticle) closeArticleToIndex();
-                      window.setTimeout(() => {
-                        articlesGridRef.current?.scrollIntoView({ behavior: 'smooth' });
-                      }, 40);
-                    }}
-                    className="hover:text-white transition"
+                    onClick={closeArticleToIndex}
+                    className="flex items-center gap-2.5 text-left shrink-0 group"
                   >
-                    {isTr ? 'Tüm Yazılar' : 'All Updates'}
+                    <motion.span
+                      whileHover={{ rotate: -8, scale: 1.1 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                      className="inline-flex items-center justify-center"
+                    >
+                      <TransparentLogo
+                        src="/assets/aistudio/image_035d7bce.png"
+                        alt="Realms"
+                        className="w-6 h-6 object-contain brightness-150 drop-shadow-[0_0_8px_rgba(167,139,250,0.4)]"
+                      />
+                    </motion.span>
+                    <span className="text-[17px] font-medium tracking-[-0.02em] text-white group-hover:text-[#DDD6FE] transition">
+                      {isTr ? 'Realms Yenilikler' : 'News from Realms'}
+                    </span>
                   </button>
 
-                  <button
+                  <nav className="hidden md:flex items-center gap-5 text-[13.5px] font-medium text-[#C8C8D4]">
+                    <div ref={dropdownRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setMenuOpen((p) => !p)}
+                        className="inline-flex items-center gap-1 hover:text-white transition"
+                      >
+                        <span>{isTr ? 'Özellikler' : 'Features'}</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                            menuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <AnimatePresence>
+                        {menuOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                            transition={{ duration: 0.18, ease: EASE_EDITORIAL }}
+                            className="absolute left-0 top-full mt-3 w-72 rounded-2xl bg-[#181820] border border-[#2B2B38] p-2 shadow-2xl z-50"
+                          >
+                            {WHATSNEW_ARTICLES.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => openArticle(item.id)}
+                                className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#242333] transition"
+                              >
+                                <p className="text-[11px] font-medium text-[#C4B5FD]">
+                                  {getLocalizedText(locale, item.categoryTr, item.categoryEn)}
+                                </p>
+                                <p className="text-xs font-medium text-white line-clamp-1 mt-0.5">
+                                  {getLocalizedText(locale, item.shortTitleTr, item.shortTitleEn)}
+                                </p>
+                              </button>
+                            ))}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeArticle) closeArticleToIndex();
+                        window.setTimeout(() => {
+                          articlesGridRef.current?.scrollIntoView({ behavior: 'smooth' });
+                        }, 40);
+                      }}
+                      className="hover:text-white transition"
+                    >
+                      {isTr ? 'Tüm Yazılar' : 'All Updates'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onToggleLocale}
+                      className="hover:text-white transition uppercase tracking-wide text-xs"
+                    >
+                      {locale === 'tr' ? 'TR · EN' : 'EN · TR'}
+                    </button>
+                  </nav>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <motion.button
                     type="button"
-                    onClick={onToggleLocale}
-                    className="hover:text-white transition uppercase tracking-wide text-xs"
+                    onClick={() => setSearchOpen((v) => !v)}
+                    aria-label={isTr ? 'Ara' : 'Search'}
+                    whileHover={{ scale: 1.07 }}
+                    whileTap={{ scale: 0.92 }}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                      searchOpen
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'bg-[#1B1B22] hover:bg-[#272732] text-[#E4E4EE]'
+                    }`}
                   >
-                    {locale === 'tr' ? 'TR · EN' : 'EN · TR'}
-                  </button>
-                </nav>
-              </div>
+                    {searchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
+                  </motion.button>
 
-              <div className="flex items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen((v) => !v)}
-                  aria-label={isTr ? 'Ara' : 'Search'}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
-                    searchOpen
-                      ? 'bg-[#7C3AED] text-white'
-                      : 'bg-[#1B1B22] hover:bg-[#272732] text-[#E4E4EE]'
-                  }`}
-                >
-                  {searchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onNavigateHome}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#C4B5FD] hover:bg-[#DDD6FE] text-[#1A1035] text-[13px] font-semibold px-4 sm:px-5 py-2 transition"
-                >
-                  <span>
-                    {isSignedIn
-                      ? isTr
-                        ? "Realms'e Dön"
-                        : 'Open Realms'
-                      : isTr
-                      ? 'Giriş Yap'
-                      : 'Sign In'}
-                  </span>
-                </button>
-              </div>
-            </>
-          )}
+                  <motion.button
+                    type="button"
+                    onClick={onNavigateHome}
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#C4B5FD] hover:bg-[#DDD6FE] text-[#1A1035] text-[13px] font-semibold px-4 sm:px-5 py-2 transition-colors"
+                  >
+                    <span>
+                      {isSignedIn
+                        ? isTr
+                          ? "Realms'e Dön"
+                          : 'Open Realms'
+                        : isTr
+                        ? 'Giriş Yap'
+                        : 'Sign In'}
+                    </span>
+                  </motion.button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Reading Progress Bar on Article View */}
@@ -860,8 +946,9 @@ export function WhatsNewPage({
               {/* Carousel Navigation Arrows + Realms Purple Progress Track */}
               <div className="mt-6 flex items-center gap-5">
                 <div className="inline-flex items-center rounded-full bg-[#1C1C23] p-0.5 border border-white/[0.06]">
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.88 }}
                     onClick={() =>
                       setHeroIndex(
                         (i) => (i - 1 + WHATSNEW_ARTICLES.length) % WHATSNEW_ARTICLES.length
@@ -871,15 +958,16 @@ export function WhatsNewPage({
                     className="w-9 h-9 rounded-full flex items-center justify-center text-[#C4C4D0] hover:text-white hover:bg-[#2A2A35] transition"
                   >
                     <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
+                  </motion.button>
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.88 }}
                     onClick={() => setHeroIndex((i) => (i + 1) % WHATSNEW_ARTICLES.length)}
                     aria-label={isTr ? 'Sonraki yazı' : 'Next story'}
                     className="w-9 h-9 rounded-full flex items-center justify-center text-[#C4C4D0] hover:text-white hover:bg-[#2A2A35] transition"
                   >
                     <ChevronRight className="w-4 h-4" />
-                  </button>
+                  </motion.button>
                 </div>
 
                 <div className="w-56 sm:w-72 h-[2px] bg-[#292935] rounded-full overflow-hidden">
@@ -892,7 +980,7 @@ export function WhatsNewPage({
             </div>
           </section>
 
-          {/* More Updates Grid (Screenshot 4 in Realms Obsidian & Purple) */}
+          {/* More Updates Grid */}
           <section
             ref={articlesGridRef}
             className="max-w-[1320px] mx-auto px-5 sm:px-8 pt-6"
@@ -902,7 +990,7 @@ export function WhatsNewPage({
                 {isTr ? 'Tüm Güncelleme Yazıları' : 'More updates'}
               </h2>
 
-              {/* Unboxed plain editorial filter tabs (no boxed pill bloat) */}
+              {/* Unboxed plain editorial filter tabs with smooth sliding purple rail */}
               <div className="flex flex-wrap items-center gap-5 text-[13.5px]">
                 {(
                   [
@@ -920,67 +1008,92 @@ export function WhatsNewPage({
                       key={tab.key}
                       type="button"
                       onClick={() => setCategoryFilter(tab.key)}
-                      className={`pb-1 transition border-b-2 ${
+                      className={`relative pb-1.5 transition-colors ${
                         active
-                          ? 'text-[#DDD6FE] border-[#8B5CF6] font-medium'
-                          : 'text-[#9090A2] border-transparent hover:text-white'
+                          ? 'text-[#DDD6FE] font-medium'
+                          : 'text-[#9090A2] hover:text-white'
                       }`}
                     >
                       {isTr ? tab.tr : tab.en}
+                      {active && (
+                        <motion.span
+                          layoutId="whatsnewCategoryRail"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-[#7C3AED] to-[#C4B5FD]"
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredGridArticles.map((art) => (
-                <article
-                  key={art.id}
-                  onClick={() => openArticle(art.id)}
-                  className="group rounded-[20px] bg-[#17171E] hover:bg-[#1C1C25] border border-white/[0.06] overflow-hidden flex flex-col justify-between transition cursor-pointer"
-                >
-                  <div>
-                    <div className="aspect-[16/10] w-full overflow-hidden">
-                      <div className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
-                        <ArticleCoverArt article={art} variant="card" />
+            <motion.div layout className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <AnimatePresence mode="popLayout">
+                {filteredGridArticles.map((art, idx) => (
+                  <motion.article
+                    key={art.id}
+                    layout
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96 }}
+                    whileHover={{ y: -4 }}
+                    transition={{
+                      duration: 0.36,
+                      delay: idx * 0.04,
+                      ease: EASE_EDITORIAL,
+                    }}
+                    onClick={() => openArticle(art.id)}
+                    className="group rounded-[20px] bg-[#17171E] hover:bg-[#1C1C25] border border-white/[0.06] hover:border-[#A78BFA]/25 overflow-hidden flex flex-col justify-between transition-colors cursor-pointer"
+                  >
+                    <div>
+                      <div className="aspect-[16/10] w-full overflow-hidden">
+                        <div className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
+                          <ArticleCoverArt article={art} variant="card" />
+                        </div>
+                      </div>
+
+                      <div className="p-6 sm:p-7 space-y-3">
+                        <p className="text-[12.5px] font-medium text-[#C4B5FD]">
+                          {getLocalizedText(locale, art.categoryTr, art.categoryEn)} ·{' '}
+                          <span className="text-[#9898AA]">
+                            {art.readTimeMin} {isTr ? 'dk' : 'min'}
+                          </span>
+                        </p>
+
+                        <h3 className="text-[22px] sm:text-[24px] leading-[1.24] font-normal tracking-[-0.02em] text-white group-hover:text-[#EDE9FE] transition">
+                          {getLocalizedText(locale, art.shortTitleTr, art.shortTitleEn)}
+                        </h3>
+
+                        <p className="text-[14px] leading-[1.6] text-[#A4A4B5] line-clamp-3">
+                          {getLocalizedText(locale, art.deckTr, art.deckEn)}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="p-6 sm:p-7 space-y-3">
-                      <p className="text-[12.5px] font-medium text-[#C4B5FD]">
-                        {getLocalizedText(locale, art.categoryTr, art.categoryEn)} ·{' '}
-                        <span className="text-[#9898AA]">
-                          {art.readTimeMin} {isTr ? 'dk' : 'min'}
-                        </span>
-                      </p>
-
-                      <h3 className="text-[22px] sm:text-[24px] leading-[1.24] font-normal tracking-[-0.02em] text-white group-hover:text-[#EDE9FE] transition">
-                        {getLocalizedText(locale, art.shortTitleTr, art.shortTitleEn)}
-                      </h3>
-
-                      <p className="text-[14px] leading-[1.6] text-[#A4A4B5] line-clamp-3">
-                        {getLocalizedText(locale, art.deckTr, art.deckEn)}
-                      </p>
+                    <div className="px-6 sm:px-7 pb-7 pt-2">
+                      <span className="inline-flex items-center gap-2.5 rounded-full border border-white/25 group-hover:border-[#C4B5FD] px-5 py-2 text-[13.5px] font-medium text-white group-hover:text-[#DDD6FE] transition">
+                        <span>{isTr ? 'Yazıyı Oku' : 'Read article'}</span>
+                        <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
+                      </span>
                     </div>
-                  </div>
-
-                  <div className="px-6 sm:px-7 pb-7 pt-2">
-                    <span className="inline-flex items-center gap-2.5 rounded-full border border-white/25 group-hover:border-[#C4B5FD] px-5 py-2 text-[13.5px] font-medium text-white group-hover:text-[#DDD6FE] transition">
-                      <span>{isTr ? 'Yazıyı Oku' : 'Read article'}</span>
-                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-                    </span>
-                  </div>
-                </article>
-              ))}
-            </div>
+                  </motion.article>
+                ))}
+              </AnimatePresence>
+            </motion.div>
           </section>
         </main>
       ) : (
         /* ================================================================= */
-        /* VIEW 2: LONGFORM EDITORIAL ARTICLE READER (Screenshots 5-7)       */
+        /* VIEW 2: LONGFORM EDITORIAL ARTICLE READER                         */
         /* ================================================================= */
-        <main className="pb-28">
+        <motion.main
+          key={activeArticle.id}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.42, ease: EASE_EDITORIAL }}
+          className="pb-28"
+        >
           <div className="max-w-[1160px] mx-auto px-5 sm:px-8 pt-8 sm:pt-12">
             {/* Breadcrumb (Screenshot 5) */}
             <nav
@@ -1087,28 +1200,43 @@ export function WhatsNewPage({
                     )}
                   </button>
 
-                  {tocOpen && (
-                    <ul className="mt-4 pt-3 border-t border-white/[0.08] space-y-3">
-                      {activeArticle.sections.map((sec) => {
-                        const active = sec.id === activeSectionId;
-                        return (
-                          <li key={sec.id}>
-                            <button
-                              type="button"
-                              onClick={() => scrollToSection(sec.id)}
-                              className={`text-left text-[13.5px] leading-[1.45] transition ${
-                                active
-                                  ? 'text-[#C4B5FD] font-medium'
-                                  : 'text-[#9696A8] hover:text-[#E4E4EE]'
-                              }`}
-                            >
-                              {getLocalizedText(locale, sec.headingTr, sec.headingEn)}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {tocOpen && (
+                      <motion.ul
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.22, ease: EASE_EDITORIAL }}
+                        className="mt-4 pt-3 border-t border-white/[0.08] space-y-2.5 overflow-hidden"
+                      >
+                        {activeArticle.sections.map((sec) => {
+                          const active = sec.id === activeSectionId;
+                          return (
+                            <li key={sec.id} className="relative pl-3">
+                              {active && (
+                                <motion.span
+                                  layoutId="tocActiveRail"
+                                  transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                                  className="absolute left-0 top-0.5 bottom-0.5 w-[2.5px] rounded-full bg-gradient-to-b from-[#DDD6FE] via-[#A78BFA] to-[#7C3AED]"
+                                />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => scrollToSection(sec.id)}
+                                className={`text-left text-[13.5px] leading-[1.45] transition-colors ${
+                                  active
+                                    ? 'text-[#C4B5FD] font-medium'
+                                    : 'text-[#9696A8] hover:text-[#E4E4EE]'
+                                }`}
+                              >
+                                {getLocalizedText(locale, sec.headingTr, sec.headingEn)}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </motion.ul>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 <button
@@ -1131,9 +1259,13 @@ export function WhatsNewPage({
                       : null;
 
                   return (
-                    <section
+                    <motion.section
                       key={sec.id}
                       id={`sec-${sec.id}`}
+                      initial={{ opacity: 0, y: 14 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 'some' }}
+                      transition={{ duration: 0.42, ease: EASE_EDITORIAL }}
                       className="scroll-mt-28 space-y-5"
                     >
                       <h2 className="text-[24px] sm:text-[28px] leading-[1.24] font-normal tracking-[-0.02em] text-white">
@@ -1172,7 +1304,7 @@ export function WhatsNewPage({
                           }
                         />
                       )}
-                    </section>
+                    </motion.section>
                   );
                 })}
 
@@ -1182,9 +1314,11 @@ export function WhatsNewPage({
                     {isTr ? 'Sıradaki Yazı' : 'Up Next'}
                   </p>
 
-                  <div
+                  <motion.div
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.99 }}
                     onClick={() => openArticle(nextArticle.id)}
-                    className="group rounded-2xl bg-[#16161D] hover:bg-[#1C1C26] border border-white/[0.08] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5 cursor-pointer transition"
+                    className="group rounded-2xl bg-[#16161D] hover:bg-[#1C1C26] border border-white/[0.08] hover:border-[#A78BFA]/30 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5 cursor-pointer transition-colors"
                   >
                     <div className="space-y-1.5">
                       <p className="text-xs font-medium text-[#C4B5FD]">
@@ -1197,9 +1331,9 @@ export function WhatsNewPage({
                     </div>
 
                     <span className="shrink-0 w-10 h-10 rounded-full border border-white/25 group-hover:border-[#C4B5FD] flex items-center justify-center text-white group-hover:text-[#C4B5FD] transition">
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
                     </span>
-                  </div>
+                  </motion.div>
 
                   <div className="pt-2">
                     <button
@@ -1215,7 +1349,7 @@ export function WhatsNewPage({
               </div>
             </div>
           </div>
-        </main>
+        </motion.main>
       )}
     </div>
   );
