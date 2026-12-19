@@ -1,6 +1,14 @@
 import { initializeApp, type FirebaseOptions } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import appletFirebaseConfig from '../firebase-applet-config.json';
 
@@ -36,10 +44,23 @@ const firestoreDatabaseId = hasVercelEnvConfig
   ? readEnv('VITE_FIREBASE_DATABASE_ID')
   : appletFirebaseConfig.firestoreDatabaseId;
 
+function createFirestoreInstance(): Firestore {
+  try {
+    const settings = {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    };
+    return firestoreDatabaseId
+      ? initializeFirestore(app, settings, firestoreDatabaseId)
+      : initializeFirestore(app, settings);
+  } catch {
+    return firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
+  }
+}
+
 export const app = initializeApp(firebaseOptions);
-export const db = firestoreDatabaseId
-  ? getFirestore(app, firestoreDatabaseId)
-  : getFirestore(app);
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();

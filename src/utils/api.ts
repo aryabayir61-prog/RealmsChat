@@ -72,6 +72,51 @@ const messageScopeMap = new Map<string, { scopeType: 'channel' | 'dm'; scopeId: 
 const liveProfileUnsubs = new Map<string, Unsubscribe>();
 const liveProfileCallbacks = new Map<string, Set<() => void>>();
 const lastPrivateProfileData = new Map<string, Record<string, unknown> | null>();
+const MAX_CACHED_SCOPES = 25;
+const scopeMessagesCache = new Map<string, ChatMessage[]>();
+
+function cacheScopeMessages(scopeType: 'channel' | 'dm', scopeId: string, messages: ChatMessage[]): void {
+  const key = `${scopeType}:${scopeId}`;
+  if (scopeMessagesCache.has(key)) {
+    scopeMessagesCache.delete(key);
+  }
+  scopeMessagesCache.set(key, messages);
+  if (scopeMessagesCache.size > MAX_CACHED_SCOPES) {
+    const oldestKey = scopeMessagesCache.keys().next().value;
+    if (oldestKey) scopeMessagesCache.delete(oldestKey);
+  }
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === 'permission-denied') return true;
+  const msg = String((error as { message?: unknown }).message ?? '');
+  return msg.toLowerCase().includes('permission-denied') || msg.toLowerCase().includes('insufficient permissions');
+}
+
+async function classifyDmSendDenial(dmId: string, uid: string): Promise<string | null> {
+  try {
+    const dmSnap = await getDoc(doc(db, 'dms', dmId));
+    if (!dmSnap.exists()) return 'DM_REQUIRES_FRIEND';
+    const dmData = dmSnap.data() as Record<string, unknown>;
+    if (!dmData.isGroup) {
+      const pIds = Array.isArray(dmData.participantIds) ? dmData.participantIds.map(String) : [];
+      const otherId = pIds.find((id) => id !== uid);
+      if (!otherId) return 'DM_REQUIRES_FRIEND';
+      const relationId = [uid, otherId].sort().join('__');
+      const relSnap = await getDoc(doc(db, 'friends', relationId));
+      if (!relSnap.exists()) return 'DM_REQUIRES_FRIEND';
+      const relState = String(relSnap.data()?.state ?? '');
+      if (relState === 'pending') return 'DM_REQUIRES_FRIEND_PENDING';
+      if (relState === 'blocked') return 'DM_BLOCKED';
+      if (relState !== 'accepted') return 'DM_REQUIRES_FRIEND';
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function attachSharedProfileListener(uid: string, onProfileUpdate: () => void): () => void {
   let set = liveProfileCallbacks.get(uid);
@@ -638,6 +683,8 @@ export const api = {
     liveProfileUnsubs.clear();
     liveProfileCallbacks.clear();
     lastPrivateProfileData.clear();
+    scopeMessagesCache.clear();
+    messageScopeMap.clear();
     profileCache.clear();
     channelToRealmMap.clear();
     messageScopeMap.clear();
@@ -2147,6 +2194,10 @@ export const api = {
     return { ok: true };
   },
 
+  getCachedMessages: (scopeType: 'channel' | 'dm', scopeId: string): ChatMessage[] => {
+    return scopeMessagesCache.get(`${scopeType}:${scopeId}`) ?? [];
+  },
+
   subscribeMessages: (
     scopeType: 'channel' | 'dm',
     scopeId: string,
@@ -2171,19 +2222,36 @@ export const api = {
         : `realms/${resolvedRealmId}/channels/${scopeId}/messages`;
 
     const q = query(colRef, orderBy('createdAt', 'asc'), limitToLast(100));
+    let cancelled = false;
+    let lastDocs: Record<string, unknown>[] = [];
 
-    return onSnapshot(
+    const unsub = onSnapshot(
       q,
-      async (snapshot) => {
+      (snapshot) => {
         const docs = snapshot.docs.map((d) => d.data() as Record<string, unknown>);
-        const missingAuthorIds = docs
-          .map((d) => String(d.authorId ?? ''))
-          .filter((aid) => aid && !profileCache.has(aid));
-        if (missingAuthorIds.length > 0) {
-          await fetchPublicProfiles(missingAuthorIds);
-        }
+        lastDocs = docs;
+        // Emit immediately using embedded author metadata (zero blocking network wait)
         const mapped = docs.map((d) => mapMessageDoc(d, scopeType, scopeId, resolvedRealmId));
+        cacheScopeMessages(scopeType, scopeId, mapped);
         onData(mapped);
+
+        const missingAuthorIds = Array.from(
+          new Set(
+            docs
+              .map((d) => String(d.authorId ?? ''))
+              .filter((aid) => aid && !profileCache.has(aid))
+          )
+        );
+        if (missingAuthorIds.length > 0) {
+          void fetchPublicProfiles(missingAuthorIds).then(() => {
+            if (cancelled || lastDocs !== docs) return;
+            const refreshed = docs.map((d) => mapMessageDoc(d, scopeType, scopeId, resolvedRealmId));
+            cacheScopeMessages(scopeType, scopeId, refreshed);
+            onData(refreshed);
+          }).catch(() => {
+            // Non-fatal: embedded author fields are already rendered
+          });
+        }
       },
       (error) => {
         try {
@@ -2193,6 +2261,11 @@ export const api = {
         }
       }
     );
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   },
 
   loadOlderMessages: async (
@@ -2322,6 +2395,8 @@ export const api = {
     attachmentUrl?: string | null;
     replyToId?: string | null;
     replyPreview?: { id: string; authorName: string; content: string } | null;
+    messageId?: string;
+    authorProfile?: UserProfile;
   }) => {
     const uid = requireUid();
     const attachmentUrl =
@@ -2331,10 +2406,11 @@ export const api = {
     const check = validateMessageContent(payload.content ?? '', Boolean(attachmentUrl));
     if (!check.ok) throw new Error(check.error);
 
-    const me = profileCache.get(uid) ?? (await fetchPublicProfile(uid));
+    const me =
+      payload.authorProfile ?? profileCache.get(uid) ?? (await fetchPublicProfile(uid));
     if (!me) throw new Error('User profile not found.');
 
-    const messageId = crypto.randomUUID();
+    const messageId = payload.messageId || crypto.randomUUID();
     const resolvedRealmId =
       payload.scopeType === 'channel'
         ? payload.realmId || channelToRealmMap.get(payload.scopeId)
@@ -2373,46 +2449,6 @@ export const api = {
       updatedAt: serverTimestamp(),
     };
 
-    if (payload.scopeType === 'dm') {
-      let dmSnap;
-      try {
-        dmSnap = await getDoc(doc(db, 'dms', payload.scopeId));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.GET, `dms/${payload.scopeId}`);
-      }
-      if (!dmSnap.exists()) {
-        throw new Error('DM_REQUIRES_FRIEND');
-      }
-      const dmData = dmSnap.data() as Record<string, unknown>;
-      if (!dmData.isGroup) {
-        const pIds = Array.isArray(dmData.participantIds) ? dmData.participantIds.map(String) : [];
-        const otherId = pIds.find((id) => id !== uid);
-        if (!otherId) {
-          throw new Error('DM_REQUIRES_FRIEND');
-        }
-        const relationId = [uid, otherId].sort().join('__');
-        let relSnap;
-        try {
-          relSnap = await getDoc(doc(db, 'friends', relationId));
-        } catch (error) {
-          handleFirestoreError(error, OperationType.GET, `friends/${relationId}`);
-        }
-        if (!relSnap.exists()) {
-          throw new Error('DM_REQUIRES_FRIEND');
-        }
-        const relState = String(relSnap.data()?.state ?? '');
-        if (relState === 'pending') {
-          throw new Error('DM_REQUIRES_FRIEND_PENDING');
-        }
-        if (relState === 'blocked') {
-          throw new Error('DM_BLOCKED');
-        }
-        if (relState !== 'accepted') {
-          throw new Error('DM_REQUIRES_FRIEND');
-        }
-      }
-    }
-
     try {
       if (payload.scopeType === 'dm') {
         const previewText = (check.content || '📷 Photo').slice(0, 160);
@@ -2430,6 +2466,10 @@ export const api = {
         await setDoc(msgRef, msgDoc);
       }
     } catch (error) {
+      if (payload.scopeType === 'dm' && isPermissionDeniedError(error)) {
+        const reason = await classifyDmSendDenial(payload.scopeId, uid);
+        if (reason) throw new Error(reason);
+      }
       handleFirestoreError(error, OperationType.CREATE, msgRef.path);
     }
 
@@ -2504,7 +2544,11 @@ export const api = {
     return { ok: true };
   },
 
-  toggleReaction: async (messageId: string, emoji: string) => {
+  toggleReaction: async (
+    messageId: string,
+    emoji: string,
+    currentReactions?: MessageReaction[]
+  ) => {
     const uid = requireUid();
     const cleanEmoji = emoji.trim().slice(0, 16);
     if (!cleanEmoji) return { reactions: [] as MessageReaction[] };
@@ -2517,10 +2561,21 @@ export const api = {
         : doc(db, 'realms', loc.realmId!, 'channels', loc.scopeId, 'messages', messageId);
 
     try {
-      const snap = await getDoc(msgRef);
-      if (!snap.exists()) return { reactions: [] };
-      const data = snap.data() as Record<string, unknown>;
-      const reactionsMap = { ...((data.reactions ?? {}) as Record<string, string[]>) };
+      let reactionsMap: Record<string, string[]>;
+      if (currentReactions) {
+        reactionsMap = {};
+        for (const rx of currentReactions) {
+          if (rx.userIds.length > 0) {
+            reactionsMap[rx.emoji] = [...rx.userIds];
+          }
+        }
+      } else {
+        const snap = await getDoc(msgRef);
+        if (!snap.exists()) return { reactions: [] };
+        const data = snap.data() as Record<string, unknown>;
+        reactionsMap = { ...((data.reactions ?? {}) as Record<string, string[]>) };
+      }
+
       const list = Array.isArray(reactionsMap[cleanEmoji]) ? [...reactionsMap[cleanEmoji]] : [];
       if (list.includes(uid)) {
         const next = list.filter((id) => id !== uid);

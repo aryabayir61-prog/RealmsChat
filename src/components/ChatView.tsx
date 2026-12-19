@@ -37,6 +37,7 @@ import type {
   DMThread,
   FriendRelation,
   LocaleCode,
+  MessageReaction,
   Realm,
   RealmChannel,
   UserProfile,
@@ -143,12 +144,22 @@ export function ChatView({
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const [unseenBelowCount, setUnseenBelowCount] = useState(0);
 
+  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
+  const [optimisticHiddenIds, setOptimisticHiddenIds] = useState<Set<string>>(() => new Set());
+  const [optimisticEdits, setOptimisticEdits] = useState<
+    Record<string, { content: string; editedAt: number }>
+  >({});
+  const [optimisticReactions, setOptimisticReactions] = useState<
+    Record<string, MessageReaction[]>
+  >({});
+
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const feedContentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
+  const composerHeightRef = useRef(24);
 
   const shouldStickToBottomRef = useRef(true);
   const prevScopeKeyRef = useRef('');
@@ -168,23 +179,52 @@ export function ChatView({
   );
 
   const combinedMessages = useMemo(() => {
-    if (olderMessages.length === 0) return scopedLiveMessages;
+    const hasOptimistic =
+      optimisticMessages.length > 0 ||
+      optimisticHiddenIds.size > 0 ||
+      Object.keys(optimisticEdits).length > 0 ||
+      Object.keys(optimisticReactions).length > 0;
+
+    if (olderMessages.length === 0 && !hasOptimistic) return scopedLiveMessages;
+
     const seen = new Set<string>();
     const out: ChatMessage[] = [];
-    for (const m of olderMessages) {
-      if (!seen.has(m.id)) {
-        seen.add(m.id);
+
+    const pushWithOverrides = (m: ChatMessage) => {
+      if (seen.has(m.id) || optimisticHiddenIds.has(m.id)) return;
+      seen.add(m.id);
+      const edit = optimisticEdits[m.id];
+      const rx = optimisticReactions[m.id];
+      if (!edit && !rx) {
         out.push(m);
+      } else {
+        out.push({
+          ...m,
+          content: edit ? edit.content : m.content,
+          editedAt: edit ? edit.editedAt : m.editedAt,
+          reactions: rx ?? m.reactions,
+        });
       }
-    }
-    for (const m of scopedLiveMessages) {
-      if (!seen.has(m.id)) {
-        seen.add(m.id);
-        out.push(m);
+    };
+
+    for (const m of olderMessages) pushWithOverrides(m);
+    for (const m of scopedLiveMessages) pushWithOverrides(m);
+    for (const m of optimisticMessages) {
+      if (m.scopeType === scopeType && m.scopeId === scopeId) {
+        pushWithOverrides(m);
       }
     }
     return out;
-  }, [olderMessages, scopedLiveMessages]);
+  }, [
+    olderMessages,
+    scopedLiveMessages,
+    optimisticMessages,
+    optimisticHiddenIds,
+    optimisticEdits,
+    optimisticReactions,
+    scopeType,
+    scopeId,
+  ]);
 
   const hasMoreOlder = !previewMode && !exhaustedOlder && scopedLiveMessages.length >= 100;
 
@@ -274,6 +314,9 @@ export function ChatView({
     setPendingAttachmentUrl(null);
     setUploadError(null);
     setProfileActionFeedback(null);
+    setOptimisticEdits({});
+    setOptimisticReactions({});
+    setOptimisticHiddenIds(new Set());
   }, [scopeKey, scopeType, scopeId]);
 
   // Synchronously maintain bottom scroll on initial load, new messages (when sticky or mine),
@@ -376,10 +419,15 @@ export function ChatView({
   const syncComposerHeight = useCallback(() => {
     const el = composerInputRef.current;
     if (!el) return;
+    // Fast-path: avoid synchronous height-reset reflow while typing a short single line
+    if (composerHeightRef.current === 24 && !el.value.includes('\n') && el.scrollHeight <= 24) {
+      return;
+    }
     const prevHeight = el.style.height;
     el.style.height = '24px';
     const nextHeight = Math.min(144, Math.max(24, el.scrollHeight));
     el.style.height = prevHeight;
+    composerHeightRef.current = nextHeight;
     setComposerHeight((curr) => (curr === nextHeight ? curr : nextHeight));
   }, []);
 
@@ -514,30 +562,118 @@ export function ChatView({
     }
   };
 
+  const handleOptimisticToggleReaction = useCallback(
+    async (msg: ChatMessage, emoji: string) => {
+      const cleanEmoji = emoji.trim().slice(0, 16);
+      if (!cleanEmoji) return;
+
+      const baseReactions = optimisticReactions[msg.id] ?? msg.reactions;
+      const nextReactions: MessageReaction[] = [];
+      let found = false;
+
+      for (const rx of baseReactions) {
+        if (rx.emoji !== cleanEmoji) {
+          nextReactions.push(rx);
+          continue;
+        }
+        found = true;
+        if (rx.userIds.includes(currentUser.id)) {
+          const remaining = rx.userIds.filter((id) => id !== currentUser.id);
+          if (remaining.length > 0) nextReactions.push({ emoji: rx.emoji, userIds: remaining });
+        } else {
+          nextReactions.push({ emoji: rx.emoji, userIds: [...rx.userIds, currentUser.id] });
+        }
+      }
+      if (!found && baseReactions.length < 16) {
+        nextReactions.push({ emoji: cleanEmoji, userIds: [currentUser.id] });
+      }
+
+      setOptimisticReactions((prev) => ({ ...prev, [msg.id]: nextReactions }));
+
+      try {
+        await api.toggleReaction(msg.id, cleanEmoji, baseReactions);
+      } catch (err) {
+        setUploadError(formatAppError(err, locale));
+      } finally {
+        setOptimisticReactions((prev) => {
+          const copy = { ...prev };
+          delete copy[msg.id];
+          return copy;
+        });
+      }
+    },
+    [currentUser.id, locale, optimisticReactions]
+  );
+
+  const handleOptimisticDelete = useCallback(
+    async (msgId: string) => {
+      setOptimisticHiddenIds((prev) => {
+        const next = new Set(prev);
+        next.add(msgId);
+        return next;
+      });
+      try {
+        await api.deleteMessage(msgId);
+      } catch (err) {
+        setOptimisticHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(msgId);
+          return next;
+        });
+        setUploadError(formatAppError(err, locale));
+      }
+    },
+    [locale]
+  );
+
   const handleSend = async (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
     const content = composer.trim();
     const attachmentUrl = pendingAttachmentUrl;
     if (!content && !attachmentUrl) return;
+    const prevReply = replyTo;
+    const replySnapshot = prevReply
+      ? {
+          id: prevReply.id,
+          authorName: prevReply.author.displayName,
+          content: prevReply.content.slice(0, 140) || '📷 Photo',
+        }
+      : null;
+    const replyId = prevReply?.id ?? null;
+    const messageId = crypto.randomUUID();
+    const nowMs = Date.now();
+
     setJustSent(true);
     setComposer('');
     setPendingAttachmentUrl(null);
     setUploadError(null);
-    const replySnapshot = replyTo
-      ? {
-          id: replyTo.id,
-          authorName: replyTo.author.displayName,
-          content: replyTo.content.slice(0, 140) || '📷 Photo',
-        }
-      : null;
-    const replyId = replyTo?.id ?? null;
     setReplyTo(null);
     if (previewMode) return;
+
+    const optimisticMsg: ChatMessage = {
+      id: messageId,
+      scopeType,
+      scopeId,
+      authorId: currentUser.id,
+      author: currentUser,
+      content,
+      attachmentUrl,
+      isSystem: false,
+      replyToId: replyId,
+      replyPreview: replySnapshot,
+      pinned: false,
+      editedAt: null,
+      createdAt: nowMs,
+      reactions: [],
+    };
+
+    // Instant 0ms local render before Firestore network round-trip
+    setOptimisticMessages((prev) => [...prev, optimisticMsg]);
     shouldStickToBottomRef.current = true;
     setIsScrolledUp(false);
     setUnseenBelowCount(0);
-    requestAnimationFrame(() => scrollToBottomNow(false));
     soundEngine.playMessageSend();
+
     try {
       await api.sendMessage({
         scopeType,
@@ -547,21 +683,43 @@ export function ChatView({
         attachmentUrl,
         replyToId: replyId,
         replyPreview: replySnapshot,
+        messageId,
+        authorProfile: currentUser,
       });
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
     } catch (err) {
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
       setJustSent(false);
       setComposer(content);
       setPendingAttachmentUrl(attachmentUrl);
+      setReplyTo(prevReply);
       setUploadError(formatAppError(err, locale));
     }
   };
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editingMsg || !editDraft.trim()) return;
-    await api.editMessage(editingMsg.id, editDraft.trim());
+    if (!editingMsg) return;
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    const targetMsg = editingMsg;
     setEditingMsg(null);
     setEditDraft('');
+    setOptimisticEdits((prev) => ({
+      ...prev,
+      [targetMsg.id]: { content: trimmed, editedAt: Date.now() },
+    }));
+    try {
+      await api.editMessage(targetMsg.id, trimmed);
+    } catch (err) {
+      setUploadError(formatAppError(err, locale));
+    } finally {
+      setOptimisticEdits((prev) => {
+        const copy = { ...prev };
+        delete copy[targetMsg.id];
+        return copy;
+      });
+    }
   };
 
   const handleComposerChange = (val: string) => {
@@ -925,7 +1083,7 @@ export function ChatView({
                           <button
                             key={emo}
                             type="button"
-                            onClick={() => api.toggleReaction(msg.id, emo)}
+                            onClick={() => void handleOptimisticToggleReaction(msg, emo)}
                             className="w-7 h-7 rounded hover:bg-[#2A2A32] text-sm flex items-center justify-center transition"
                           >
                             {emo}
@@ -968,7 +1126,7 @@ export function ChatView({
                         {canDeleteMsg && (
                           <button
                             type="button"
-                            onClick={() => api.deleteMessage(msg.id)}
+                            onClick={() => void handleOptimisticDelete(msg.id)}
                             title="Delete"
                             className="w-7 h-7 rounded hover:bg-[#F23F43]/20 text-[#B5BAC1] hover:text-[#F23F43] flex items-center justify-center transition"
                           >
@@ -1092,7 +1250,7 @@ export function ChatView({
                                   layout
                                   whileTap={{ scale: 0.92 }}
                                   type="button"
-                                  onClick={() => api.toggleReaction(msg.id, rx.emoji)}
+                                  onClick={() => void handleOptimisticToggleReaction(msg, rx.emoji)}
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs border transition ${
                                     reacted
                                       ? 'bg-[#5865F2]/20 border-[#5865F2] text-[#DEE0FC]'

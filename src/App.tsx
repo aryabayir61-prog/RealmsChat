@@ -340,8 +340,10 @@ export default function App() {
       return;
     }
 
-    prevMsgCountRef.current = 0;
     const { scopeType, scopeId, realmId } = currentScope;
+    const cached = api.getCachedMessages(scopeType, scopeId);
+    prevMsgCountRef.current = cached.length;
+    setMessages(cached);
 
     const unsubMsgs = api.subscribeMessages(
       scopeType,
